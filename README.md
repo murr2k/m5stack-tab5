@@ -21,7 +21,12 @@ live status screen.
 - **Battery:** enables the IP2326 charger (left disabled by the BSP) and
   reports pack voltage and current from the INA226.
 - **Status screen:** 1280x720 LVGL 9 dashboard with clock, Wi-Fi, battery,
-  isolation test, system and tailnet tiles.
+  isolation test, system and tailnet tiles. Swipe left for the maze.
+- **Tilt maze:** roll a ball through a maze to the drain by tilting the device
+  (BMI270 accelerometer). Every maze is generated (randomized depth-first
+  search, so there is exactly one path) with the drain on the cell farthest
+  from the start; each solved level makes the cells smaller. *Zero tilt* takes
+  the current angle as level.
 - **Tailnet:** joins a tailnet with [MicroLink](https://github.com/CamM2325/microlink),
   an independent Tailscale-compatible client for ESP-IDF, and serves a UDP
   echo on port 9000.
@@ -121,6 +126,9 @@ Things that cost time and are not in the vendor docs:
   (read only when TP_INT fires). The ST7121 raises INT on press and release,
   not while a finger moves, so taps work and swipes never register. The
   firmware switches the input device to polling (16 ms).
+- **IMU axes.** Flat and face up the BMI270 reads z = -1 g (+z points into
+  the screen); in the landscape UI, screen-right is sensor +y and screen-down
+  is sensor -x.
 - **C6 power.** The C6 sits behind a load switch on PI4IOE5V6408 #2 (I2C
   0x44, P0), low at cold boot. It must be powered before `esp_wifi_init()`,
   which is where ESP-Hosted 1.4.0 resets and probes it once.
@@ -171,6 +179,11 @@ Things that cost time and are not in the vendor docs:
 | `firmware/main/ui_devname.c` | Device name editor |
 | `firmware/main/ui_common.c` | Widget helpers shared by the overlays |
 | `firmware/main/devname.c` | Device name in NVS, validation |
+| `firmware/main/game_maze.c` | Tilt maze: canvas drawing, ball physics, levels |
+| `firmware/main/maze.c` | Maze generator (plain C) |
+| `firmware/main/imu.c` | BMI270 reader task |
+| `firmware/test_host/test_maze.c` | Host test for the generator (gcc, no ESP-IDF) |
+| `firmware/main/status.c` | Shared state between the tasks and the UI |
 
 ## Known gaps
 
@@ -180,6 +193,7 @@ Things that cost time and are not in the vendor docs:
   direct.
 - Not yet tested: whether the device can rejoin with the auth key removed or
   expired.
+- Maze best times are kept only until restart.
 - The picker lists networks by SSID only: hidden networks cannot be added,
   and the built-in fonts show non-ASCII SSID characters as boxes.
 

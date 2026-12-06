@@ -16,6 +16,7 @@
 #include "power.h"
 #include "status.h"
 #include "ui_priv.h"
+#include "game_maze.h"
 #include "ui_devname.h"
 #include "ui_wifi.h"
 
@@ -54,6 +55,9 @@ static struct {
 } w;
 
 static char s_chip_line[48];
+
+// Swipe between the status tile and the maze tile.
+static lv_obj_t *s_tv, *s_tile_maze, *s_dots[2];
 
 static lv_obj_t *label(lv_obj_t *parent, const lv_font_t *font, uint32_t color, const char *text)
 {
@@ -163,6 +167,43 @@ static void make_tappable(lv_obj_t *o, lv_event_cb_t cb)
     clear_clickable(o);
     lv_obj_set_style_bg_color(o, lv_color_hex(C_RAISED), LV_STATE_PRESSED);
     lv_obj_add_event_cb(o, cb, LV_EVENT_CLICKED, NULL);
+}
+
+static void set_dots(int active)
+{
+    for (int i = 0; i < 2; i++) {
+        lv_obj_set_style_bg_color(s_dots[i], lv_color_hex(i == active ? C_TEXT : C_BORDER), 0);
+        lv_obj_set_width(s_dots[i], i == active ? 26 : 10);
+    }
+}
+
+static void build_dots(lv_obj_t *scr)
+{
+    lv_obj_t *row = lv_obj_create(scr);
+    lv_obj_remove_style_all(row);
+    lv_obj_remove_flag(row, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_size(row, LV_SIZE_CONTENT, 10);
+    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_style_pad_column(row, 10, 0);
+    lv_obj_align(row, LV_ALIGN_BOTTOM_MID, 0, -6);
+    for (int i = 0; i < 2; i++) {
+        s_dots[i] = lv_obj_create(row);
+        lv_obj_remove_style_all(s_dots[i]);
+        lv_obj_remove_flag(s_dots[i], LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_size(s_dots[i], 10, 10);
+        lv_obj_set_style_radius(s_dots[i], LV_RADIUS_CIRCLE, 0);
+        lv_obj_set_style_bg_opa(s_dots[i], LV_OPA_COVER, 0);
+    }
+    set_dots(0);
+}
+
+static void on_tile_changed(lv_event_t *e)
+{
+    (void)e;
+    bool maze = lv_tileview_get_tile_active(s_tv) == s_tile_maze;
+    ESP_LOGI(TAG, "page: %s", maze ? "maze" : "status");
+    set_dots(maze ? 1 : 0);
+    game_maze_set_active(maze);
 }
 
 static int clamp_pct(float x)
@@ -506,6 +547,8 @@ esp_err_t ui_start(void)
 
     bsp_display_lock(0);
     lv_display_set_rotation(disp, LV_DISPLAY_ROTATION_90);
+    // 60 Hz refresh for the maze; idle frames cost nothing (no dirty areas).
+    lv_timer_set_period(lv_display_get_refr_timer(disp), 16);
     // The BSP puts touch in event mode (read only when TP_INT fires). The
     // ST7121 raises INT on press and release but not while a finger moves,
     // so LVGL saw taps but no drags: poll it instead.
@@ -518,7 +561,20 @@ esp_err_t ui_start(void)
     if (!clock_font) {
         ESP_LOGW(TAG, "TinyTTF font failed, using Montserrat 48");
     }
-    build(lv_screen_active(), clock_font ? clock_font : &lv_font_montserrat_48);
+
+    lv_obj_t *scr = lv_screen_active();
+    lv_obj_set_style_bg_color(scr, lv_color_hex(C_BG), 0);
+    lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, 0);
+    s_tv = lv_tileview_create(scr);
+    lv_obj_set_size(s_tv, SCR_W, SCR_H);
+    lv_obj_set_style_bg_opa(s_tv, LV_OPA_TRANSP, 0);
+    lv_obj_set_scrollbar_mode(s_tv, LV_SCROLLBAR_MODE_OFF);
+    lv_obj_t *tile_status = lv_tileview_add_tile(s_tv, 0, 0, LV_DIR_RIGHT);
+    s_tile_maze = lv_tileview_add_tile(s_tv, 1, 0, LV_DIR_LEFT);
+    build(tile_status, clock_font ? clock_font : &lv_font_montserrat_48);
+    game_maze_create(s_tile_maze);
+    build_dots(scr);
+    lv_obj_add_event_cb(s_tv, on_tile_changed, LV_EVENT_VALUE_CHANGED, NULL);
     tick(NULL);
     lv_timer_create(tick, 1000, NULL);
     ESP_LOGI(TAG, "screen %dx%d", (int)lv_display_get_horizontal_resolution(disp),

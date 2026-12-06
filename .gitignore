@@ -12,3 +12,5 @@ firmware-backup/
 
 # Local Claude Code settings (per machine)
 .claude/settings.local.json
+firmware/test_host/test_maze
+firmware/test_host/test_maze.exe

@@ -22,6 +22,7 @@
 #include "nvs_flash.h"
 
 #include "devname.h"
+#include "imu.h"
 #include "lan_probe.h"
 #include "power.h"
 #include "rtc_rx8130.h"
@@ -227,6 +228,9 @@ void app_main(void)
     // Screen up before Wi-Fi so the connect phase is visible. Not fatal.
     if (ui_start() != ESP_OK) {
         ESP_LOGE(TAG, "status screen failed; continuing headless");
+    }
+    if (imu_init() != ESP_OK) {
+        ESP_LOGW(TAG, "IMU unavailable; the maze game will not respond to tilt");
     }
     ESP_ERROR_CHECK(wifi_sta_start());
     log_c6_version();

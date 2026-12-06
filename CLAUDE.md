@@ -50,6 +50,11 @@ idf.py build                                 # first full build ~10+ min
 idf.py -p COM3 flash monitor
 ```
 
+Maze generator host test (Git Bash, MinGW gcc 16 on this machine), from
+`firmware/test_host`: `gcc -std=c11 -O2 -Wall -Wextra -Werror -I../main
+test_maze.c ../main/maze.c -o test_maze && ./test_maze` (5000 mazes, expect
+0 failures).
+
 `main/secrets.h` (optional) holds `LAN_PROBE_SSID` (guest network name, no
 password), the LAN probe targets and the Tailscale auth key (`TS_AUTH_KEY`,
 must be a quoted string). No Wi-Fi credentials are compiled in (removed
@@ -63,6 +68,14 @@ tile; scan list, password entry on the LVGL keyboard, switch with 20 s
 fallback, forget. Saved networks: NVS namespace `wifi_nets`, max 8, most
 recent first. Touch needs no extra mapping: LVGL rotates pointer input with
 `LV_DISPLAY_ROTATION_90` (a tap at 1004,161 hit the Wi-Fi tile).
+
+Maze game (`game_maze.c`, `maze.c`, `imu.c`; working on the device
+2026-12-05): second tile of an LVGL tileview, swipe left. Maze is redrawn
+into a 1280x636 RGB565 canvas (about 1.6 MB PSRAM) once per game; the ball is
+a separate object, so frames only redraw around it. Display refresh and the
+maze timer run at 16 ms. IMU: Espressif `bmi270` driver (pulled in by the
+BSP, Apache-2.0, carries Bosch's config blob), read at 100 Hz by its own task
+only while the maze shows.
 
 Device name (`devname.c`, `ui_devname.c`): default `CONFIG_APP_DEVICE_NAME`
 = `M5STACK-TAB5`, saved in NVS namespace `device`; used as the DHCP hostname
@@ -233,6 +246,13 @@ password and has direct LAN access.
   sets event mode (read on TP_INT), and the ST7121 raises INT only on press
   and release; in event mode LVGL saw taps but no drags (no swipes, no list
   scrolling). Verified 2026-12-05.
+- Maze tilt mapping: screen-right = sensor +y, screen-down = sensor -x; flat
+  face up reads z = -1 g. **Why:** measured and confirmed by play
+  2026-12-05; the two signs must differ because both frames are
+  right-handed.
+- Never call the `bmi270` driver from the LVGL task. **Why:** it uses I2C
+  timeout -1 (wait forever); a hung bus would freeze the UI. `imu.c` reads it
+  in its own task and the game reads a cached sample.
 - LCD_RST (PI4IO #1 P4): drive low as push-pull/open-drain, release high as
   input with pull-up. **Why:** driving it high push-pull destabilises the
   shared I2C bus (vendor note; fixed in M5Unified 0.2.23 / M5GFX 0.2.30).
