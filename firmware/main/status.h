@@ -22,6 +22,17 @@ typedef struct {
     iso_state_t iso;
     int iso_blocked, iso_total;
 
+    // Tailnet (MicroLink). ts_state is a short display string.
+    char ts_state[20];
+    bool ts_connected;
+    char ts_ip[16];
+    int ts_peer_count;
+    struct {
+        char name[24];
+        bool online, direct;
+    } ts_peers[3];
+    uint32_t ts_echo_count;
+
     bool rtc_ok;       // RX8130 answered
     bool rtc_restored; // system time came from the RTC at boot
     bool ntp_synced;

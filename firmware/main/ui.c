@@ -56,6 +56,7 @@ static struct {
     lv_obj_t *batt_v, *batt_bar, *batt_state, *batt_note;
     lv_obj_t *iso_big, *iso_line;
     lv_obj_t *sys_up, *sys_heap, *sys_chip;
+    lv_obj_t *ts_big, *ts_ip, *ts_peers, *ts_echo;
 } w;
 
 static char s_chip_line[48];
@@ -225,10 +226,11 @@ static void build(lv_obj_t *scr, const lv_font_t *clock_font)
 
     x += CARD_W + GAP;
     c = card(scr, x, ROW_Y, CARD_W, ROW_H, "TAILNET");
-    label(c, &lv_font_montserrat_36, C_MUTED, "Not joined");
-    lv_obj_t *tn = label(c, &lv_font_montserrat_20, C_MUTED, "MicroLink (Tailscale-compatible) arrives in milestone 2");
-    lv_label_set_long_mode(tn, LV_LABEL_LONG_WRAP);
-    lv_obj_set_width(tn, CARD_W - 44);
+    w.ts_big = label(c, &lv_font_montserrat_36, C_MUTED, "Off");
+    w.ts_ip = label(c, &lv_font_montserrat_28, C_TEXT, "");
+    w.ts_peers = label(c, &lv_font_montserrat_20, C_MUTED, "");
+    lv_obj_set_style_text_line_space(w.ts_peers, 6, 0);
+    w.ts_echo = label(c, &lv_font_montserrat_20, C_MUTED, "");
 }
 
 static void refresh_time(const app_status_t *st)
@@ -378,6 +380,40 @@ static void refresh_system(const app_status_t *st)
     set_text(w.sys_chip, buf);
 }
 
+static void refresh_tailnet(const app_status_t *st)
+{
+    char buf[160];
+    const char *state = st->ts_state[0] ? st->ts_state : "Off";
+    set_text(w.ts_big, state);
+    uint32_t col = st->ts_connected ? C_GREEN
+                   : (strcmp(state, "Auth failed") == 0 || strcmp(state, "Error") == 0) ? C_RED
+                   : (strcmp(state, "Off") == 0 || strcmp(state, "No auth key") == 0) ? C_MUTED
+                   : C_AMBER;
+    set_color(w.ts_big, col, LV_PART_MAIN);
+    set_text(w.ts_ip, st->ts_ip);
+
+    // Up to three peers: name, then direct / relay / offline.
+    size_t off = 0;
+    buf[0] = '\0';
+    for (int i = 0; i < 3 && st->ts_peers[i].name[0]; i++) {
+        const char *path = !st->ts_peers[i].online ? "offline" : st->ts_peers[i].direct ? "direct" : "relay";
+        off += snprintf(buf + off, sizeof(buf) - off, "%s%s  %s", i ? "\n" : "", st->ts_peers[i].name, path);
+        if (off >= sizeof(buf)) {
+            break;
+        }
+    }
+    if (st->ts_connected && !buf[0]) {
+        snprintf(buf, sizeof(buf), "No peers visible");
+    }
+    set_text(w.ts_peers, buf);
+    if (st->ts_connected) {
+        snprintf(buf, sizeof(buf), "UDP echo :9000  |  %lu served", (unsigned long)st->ts_echo_count);
+    } else {
+        buf[0] = '\0';
+    }
+    set_text(w.ts_echo, buf);
+}
+
 static void tick(lv_timer_t *t)
 {
     (void)t;
@@ -388,6 +424,7 @@ static void tick(lv_timer_t *t)
     refresh_battery();
     refresh_isolation(&st);
     refresh_system(&st);
+    refresh_tailnet(&st);
 }
 
 esp_err_t ui_start(void)

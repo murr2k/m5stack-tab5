@@ -87,6 +87,13 @@ esp_err_t wifi_sta_start(const char *ssid, const char *password)
     ESP_RETURN_ON_ERROR(esp_wifi_set_mode(WIFI_MODE_STA), TAG, "set mode");
     ESP_RETURN_ON_ERROR(esp_wifi_set_config(WIFI_IF_STA, &cfg), TAG, "set config");
     ESP_RETURN_ON_ERROR(esp_wifi_start(), TAG, "start");
+    // No modem sleep: the default (MIN_MODEM) holds inbound packets until the
+    // next DTIM beacon, adding up to ~300 ms of jitter to tailnet traffic. The
+    // radio's draw is small next to the display backlight.
+    esp_err_t ps = esp_wifi_set_ps(WIFI_PS_NONE);
+    if (ps != ESP_OK) {
+        ESP_LOGW(TAG, "set_ps(NONE): %s", esp_err_to_name(ps));
+    }
     ESP_LOGI(TAG, "connecting to \"%s\"", ssid);
     return ESP_OK;
 }

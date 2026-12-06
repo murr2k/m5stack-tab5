@@ -31,6 +31,9 @@ menu "Tab5 app"
         string "NTP server 1"
         default "pool.ntp.org"
 
+    config APP_TAILNET_NAME
+        string "Device name on the tailnet"
+        default "tab5"
     config APP_NTP_SERVER2
         string "NTP server 2"
         default "time.cloudflare.com"

@@ -1,5 +1,5 @@
 idf_component_register(SRCS "main.c" "wifi_sta.c" "lan_probe.c" "rtc_rx8130.c" "power.c"
-                            "status.c" "ui.c"
+                            "status.c" "ui.c" "tailnet.c"
                        INCLUDE_DIRS "."
                        EMBED_FILES "fonts/Montserrat-Medium.ttf")
 

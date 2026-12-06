@@ -51,3 +51,25 @@ CONFIG_LV_USE_TINY_TTF=y
 # lv_malloc -> malloc, so big allocations (glyph caches) can land in PSRAM
 # instead of a fixed 64 KB internal pool.
 CONFIG_LV_USE_CLIB_MALLOC=y
+
+# Tailnet (MicroLink 2.3.0). Settings from its tested basic_connect example;
+# only raises values. Home DERP region: MicroLink does no latency-based
+# selection, so set the one nearest you (PreferredDERP in
+# `tailscale netcheck --format=json`; 9 = Dallas, 10 = Seattle, 12 = Chicago).
+CONFIG_ML_DERP_REGION=10
+CONFIG_ML_NVS_MAX_PEERS=16
+CONFIG_MBEDTLS_CHACHA20_C=y
+CONFIG_MBEDTLS_POLY1305_C=y
+CONFIG_MBEDTLS_CHACHAPOLY_C=y
+CONFIG_MBEDTLS_HKDF_C=y
+CONFIG_LWIP_MAX_SOCKETS=16
+CONFIG_LWIP_SO_RCVBUF=y
+CONFIG_LWIP_TCPIP_RECVMBOX_SIZE=64
+CONFIG_LWIP_TCP_SND_BUF_DEFAULT=32768
+CONFIG_LWIP_TCP_WND_DEFAULT=32768
+CONFIG_FREERTOS_TIMER_TASK_STACK_DEPTH=4096
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=6144
+CONFIG_ESP_TASK_WDT_TIMEOUT_S=30
+# The tailnet MTU is 1280: a peer fragments UDP payloads above 1252 bytes,
+# and lwIP drops IPv4 fragments unless reassembly is on.
+CONFIG_LWIP_IP4_REASSEMBLY=y

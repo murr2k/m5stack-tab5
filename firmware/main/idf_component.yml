@@ -9,5 +9,8 @@ dependencies:
   # Wi-Fi via the ESP32-C6 over SDIO. Host versions pinned to what the factory
   # firmware ships with, because the C6 still runs its factory ESP-Hosted
   # slave (V1.4.1). Bump both only together with a C6 firmware update.
+  # Tailscale-compatible client (MIT; bundles BSD-3 wireguard-lwip). Pinned:
+  # it speaks Tailscale's control protocol, so upgrades deserve a look.
+  camm2325/microlink: "2.3.0"
   espressif/esp_hosted: "1.4.0"
   espressif/esp_wifi_remote: "0.8.5"

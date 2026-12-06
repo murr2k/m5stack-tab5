@@ -24,6 +24,7 @@
 #include "power.h"
 #include "rtc_rx8130.h"
 #include "status.h"
+#include "tailnet.h"
 #include "ui.h"
 #include "wifi_sta.h"
 
@@ -31,6 +32,9 @@
 #include "secrets.h"
 #else
 #error "Copy main/secrets.h.example to main/secrets.h and fill in your Wi-Fi details"
+#endif
+#ifndef TS_AUTH_KEY
+#define TS_AUTH_KEY "" // secrets.h without a tailnet key: the tailnet stays off
 #endif
 
 static const char *TAG = "app";
@@ -209,6 +213,9 @@ void app_main(void)
     if (esp_netif_sntp_sync_wait(pdMS_TO_TICKS(30000)) != ESP_OK) {
         ESP_LOGW(TAG, "no NTP sync within 30 s (DNS or UDP 123 blocked?), will keep trying");
     }
+
+    // After NTP (or the RTC): MicroLink verifies TLS certificates by date.
+    tailnet_start(TS_AUTH_KEY, CONFIG_APP_TAILNET_NAME);
 
     // Poll the AP every 5 s for the screen (RSSI), log everything every 60 s.
     for (int i = 1;; i++) {
