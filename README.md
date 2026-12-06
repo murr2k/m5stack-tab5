@@ -1,0 +1,171 @@
+# m5stack-tab5
+
+ESP-IDF firmware for the [M5Stack Tab5](https://docs.m5stack.com/en/core/Tab5)
+(ESP32-P4 + ESP32-C6) that turns it into a node on a Tailscale tailnet, with a
+live status screen.
+
+- **Wi-Fi** through the on-board ESP32-C6 (ESP-Hosted over SDIO), station mode.
+- **Time:** NTP sync, written to the RX8130CE RTC and restored from it at boot
+  (RTC times older than the build are rejected).
+- **LAN isolation self-test:** after joining, it tries TCP connects to hosts on
+  your private LAN and expects every one to fail. Meant for running the device
+  on a guest network.
+- **Battery:** enables the IP2326 charger (left disabled by the BSP) and
+  reports pack voltage and current from the INA226.
+- **Status screen:** 1280x720 LVGL 9 dashboard with clock, Wi-Fi, battery,
+  isolation test, system and tailnet tiles.
+- **Tailnet:** joins a tailnet with [MicroLink](https://github.com/CamM2325/microlink),
+  an independent Tailscale-compatible client for ESP-IDF, and serves a UDP
+  echo on port 9000.
+
+Tested on one unit: ESP32-P4 rev v1.3, ST7121 panel variant, ESP-IDF v5.5.3,
+C6 running its factory ESP-Hosted slave 1.4.1.
+
+## Build
+
+Requirements: [ESP-IDF v5.5.3](https://docs.espressif.com/projects/esp-idf/en/v5.5.3/esp32p4/get-started/index.html),
+a Tab5 and a USB-C data cable. The target (`esp32p4`) and all settings come
+from `firmware/sdkconfig.defaults`; the component manager fetches the BSP,
+LVGL, ESP-Hosted and MicroLink on the first build.
+
+```sh
+git clone https://github.com/murr2k/m5stack-tab5
+cd m5stack-tab5/firmware
+cp main/secrets.h.example main/secrets.h   # then edit it; it is gitignored
+idf.py build
+idf.py -p PORT flash monitor               # e.g. COM3 or /dev/ttyACM0
+```
+
+`sdkconfig` is generated from `sdkconfig.defaults` once and then wins. After
+changing the defaults, delete `firmware/sdkconfig` to regenerate it.
+
+### Configuration
+
+`main/secrets.h` (copy of `secrets.h.example`):
+
+| Define | Meaning |
+|---|---|
+| `WIFI_SSID`, `WIFI_PASSWORD` | 2.4 GHz network (the C6 has no 5 GHz radio). A guest network is recommended. |
+| `LAN_PROBE_TARGETS` | `host:port` pairs on your private LAN that must be unreachable from the device. |
+| `TS_AUTH_KEY` | Tailscale auth key, as a quoted string. Empty or absent: the tailnet stays off. |
+
+`idf.py menuconfig`, menu **Tab5 app**: time zone (`APP_TZ`, POSIX format),
+two NTP servers, and the device name on the tailnet (default `tab5`). Menu
+**MicroLink V2 Configuration**: `ML_DERP_REGION` is the home relay region;
+MicroLink does no latency-based selection, so set the one nearest you
+(`PreferredDERP` in `tailscale netcheck --format=json`; the default here is 10,
+Seattle).
+
+### Flashing
+
+The USB-C port is the P4's native USB-Serial-JTAG. While this firmware runs,
+`idf.py flash` resets into the bootloader by itself. If the device runs other
+firmware or none, use download mode: hold the power button until the green
+LED blinks, then release. After flashing from download mode, power-cycle once
+(double-click power to turn off, wait 5 s, click to turn on): the power
+controller holds the boot strap until then, so a reset lands back in ROM. With
+the firmware running, the green LED is off and the status screen is up.
+
+## Tailnet setup
+
+In the Tailscale admin console:
+
+1. **Access controls:** add a tag, and a rule that lets your own devices reach
+   it. Tagged devices then cannot start connections to anything.
+   ```jsonc
+   "tagOwners": { "tag:tab5": ["autogroup:admin"] },
+   // in "grants":
+   {"src": ["autogroup:member"], "dst": ["tag:tab5"], "ip": ["*"]},
+   // or, in "acls":
+   {"action": "accept", "src": ["autogroup:member"], "dst": ["tag:tab5:*"]},
+   ```
+   If your policy still has the default allow-all rule (`"src": ["*"]`),
+   narrow its `src` to `autogroup:member`, or the Tab5 can reach everything.
+2. **Settings > Keys > Generate auth key:** reusable on, ephemeral off,
+   pre-approved on (if offered), tag `tag:tab5`. MicroLink sends the key on
+   every registration, and an ephemeral node is deleted whenever the device is
+   off.
+3. Put the key in `secrets.h` as `#define TS_AUTH_KEY "tskey-auth-..."`, then
+   build and flash.
+
+The Tailnet tile shows the state, the tailnet IP and up to three peers. Test
+from another device on the tailnet:
+
+```sh
+tailscale ping <tab5-ip>
+python -c "import socket as S; s=S.socket(S.AF_INET,S.SOCK_DGRAM); s.settimeout(2); s.sendto(b'hi',('<tab5-ip>',9000)); print(s.recv(64))"
+```
+
+## Hardware notes
+
+Things that cost time and are not in the vendor docs:
+
+- **P4 silicon revision.** ESP-IDF 5.5 defaults to rev v3.x; this unit is
+  v1.3, and the bootloader refuses it. `sdkconfig.defaults` sets
+  `CONFIG_ESP32P4_SELECTS_REV_LESS_V3=y`. Check yours with
+  `esptool.py chip_id` and remove that line on v3.x silicon; the two are not
+  binary compatible.
+- **C6 power.** The C6 sits behind a load switch on PI4IOE5V6408 #2 (I2C
+  0x44, P0), low at cold boot. It must be powered before `esp_wifi_init()`,
+  which is where ESP-Hosted 1.4.0 resets and probes it once.
+- **SDIO D1 is GPIO10.** Set `CONFIG_ESP_HOSTED_SDIO_PRIV_PIN_D1_4BIT_BUS=10`.
+  The non-`PRIV` symbol is derived and silently ignored in esp_hosted 1.4.0; D1
+  then defaults to GPIO15, the C6 reset line, and SDIO init times out.
+- **ESP-Hosted versions.** The C6 ships with slave 1.4.1, so the host side is
+  pinned to esp_hosted 1.4.0 and esp_wifi_remote 0.8.5. The three
+  `ESP_HOSTED_HOST_USB_*` stubs in `main/Kconfig.projbuild` work around the
+  component manager evaluating esp_hosted 3.x's manifest.
+- **Charger enable.** On expander 0x44, drive P5 low, wait 50 ms, then drive
+  P7 (charger EN) high. P5 switches the fake NTC divider: low is the normal
+  band at full rate; floating reads as "hot" and halves the charge rate.
+  Per a secondhand datasheet summary, the charger does not restart until a
+  full pack drops below about 8.0 V.
+- **Tailnet MTU is 1280.** Peers IP-fragment UDP payloads over 1252 bytes, so
+  `CONFIG_LWIP_IP4_REASSEMBLY=y` is required; without it they are dropped.
+- **Wi-Fi power save** is turned off (`WIFI_PS_NONE`). Modem sleep held
+  inbound packets until the next beacon: tailnet median RTT went from 107 ms
+  to 32 ms without it.
+
+## Security notes
+
+- The Wi-Fi password and auth key are compiled into the image, MicroLink
+  stores its node keys in NVS unencrypted, and flash encryption is off. Treat a
+  built binary, and the device itself, as holding those credentials.
+- The C6 performs the WPA handshake, so it holds the Wi-Fi password and sits
+  on the LAN. Tailnet traffic is encrypted on the P4: the C6 only carries
+  WireGuard packets and the encrypted control connection.
+- MicroLink enforces the tailnet's access policy on the device too.
+- MicroLink's INFO logs include your tailnet's user or domain name in the map
+  dump. Check serial logs before sharing them.
+
+## Layout
+
+| Path | Contents |
+|---|---|
+| `firmware/main/main.c` | Boot order: board init, RTC restore, UI, Wi-Fi, isolation test, NTP, tailnet |
+| `firmware/main/wifi_sta.c` | Station mode over ESP-Hosted, link status polling |
+| `firmware/main/lan_probe.c` | LAN isolation self-test |
+| `firmware/main/rtc_rx8130.c` | RX8130CE RTC driver |
+| `firmware/main/power.c` | Charger enable, INA226 sampling |
+| `firmware/main/tailnet.c` | MicroLink start, status polling, UDP echo |
+| `firmware/main/ui.c` | LVGL status screen |
+| `firmware/main/status.c` | Shared state between the tasks and the UI |
+
+## Known gaps
+
+- Charging is enabled but not yet observed to run: the test pack stayed above
+  8.0 V.
+- On a client-isolated guest network the tailnet path is relayed (DERP), not
+  direct.
+- Not yet tested: whether the device can rejoin with the auth key removed or
+  expired.
+
+## License
+
+MIT, see [LICENSE](LICENSE). Bundled: the Montserrat font, SIL Open Font
+License 1.1 (`firmware/main/fonts/Montserrat-OFL.txt`). Fetched at build time
+under their own licenses: ESP-IDF and the Espressif components (Apache-2.0),
+LVGL (MIT), MicroLink (MIT) with wireguard-lwip (BSD-3-Clause).
+
+Not affiliated with M5Stack, Espressif or Tailscale. Tailscale is a trademark
+of Tailscale Inc.
