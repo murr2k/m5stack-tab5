@@ -12,6 +12,3 @@ firmware-backup/
 
 # Local Claude Code settings (per machine)
 .claude/settings.local.json
-
-# Personal project notes (home network and unit specifics), kept local
-CLAUDE.md

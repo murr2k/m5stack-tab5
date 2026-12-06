@@ -1,0 +1,229 @@
+# m5stack-tab5: Claude Code Configuration
+
+## What this is
+
+Exploration and firmware for the M5Stack Tab5 (SKU C145; K145 = kit with
+NP-F550 battery). ESP32-P4 HMI tablet: 5" 1280x720 MIPI-DSI touch panel,
+2 MP MIPI-CSI camera, ESP32-C6 Wi-Fi 6 co-processor over SDIO. Firmware is in
+`firmware/`; `README.md` covers features, build and tailnet setup. This file
+holds the hardware reference, invariants and working notes.
+
+Product page: https://docs.m5stack.com/en/core/Tab5
+Schematic: https://m5stack-doc.oss-cn-shenzhen.aliyuncs.com/1132/Tab5_Schematics_PDF.pdf
+
+Facts below come from the product page (fetched 2026-12-05). The page is
+inconsistent in places (Thread/Zigbee, PI4IO pin positions); confirm against
+the schematic before wiring or driving a pin. The unit has 2 external antenna
+ports but no external antenna: always select the internal antenna.
+
+Factory demo (M5Tab5-UserDemo) is a hardware-test launcher. Its only Wi-Fi
+function is an open soft-AP `M5Tab5-UserDemo-WiFi` serving a static page at
+http://192.168.4.1; it has no station mode. On this unit the image is project
+`m5stack_tab5` V0.4-dirty, built 2026-09-15 with IDF v5.5.3-dirty (so not
+reproducible from public source). Partitions: nvs 0x9000 24K, phy_init
+0xf000 4K, factory app 0x10000 10M, human_face_det spiffs 0xa10000 400K,
+storage spiffs 0xa74000 2M. A full 16 MB backup of the factory flash is in
+`firmware-backup/` (gitignored; SHA-256 in project memory); restore with
+`esptool write_flash 0 <file>`. Never commit it.
+
+## Repo / publishing
+
+Public repo: https://github.com/murr2k/m5stack-tab5 (MIT, published
+2026-12-05). **This CLAUDE.md is public.** Personal specifics (unit MAC and
+eFuse state, home network and gateway, tailnet IP and key expiry, backup hash)
+live in the project memory store, which claude-env backs up privately; keep
+them out of this file and `README.md`. Before every push, scan the outgoing
+commits for the `secrets.h` values (count-only greps, never print them) and
+for those specifics. Commit author is the GitHub-only address.
+
+## Run / build / test
+
+Toolchain on this machine: ESP-IDF v5.5.3 at `C:\esp\v5.5.3`, tools at
+`C:\Espressif`. Firmware is hand-written ESP-IDF + BSP `espressif/m5stack_tab5`
++ LVGL 9 in `firmware/` (decided 2026-12-05; LCD Wizard not used).
+
+```powershell
+. C:\Espressif\tools\Microsoft.v5.5.3.PowerShell_profile.ps1
+cd firmware
+copy main\secrets.h.example main\secrets.h   # first time; fill in, gitignored
+idf.py build                                 # first full build ~10+ min
+idf.py -p COM3 flash monitor
+```
+
+`main/secrets.h` holds the Wi-Fi credentials, LAN probe targets and the
+Tailscale auth key (`TS_AUTH_KEY`, must be a quoted string). Never read it into
+a conversation or commit it; check its shape with count-only greps.
+
+Tailnet (MicroLink 2.3.0, `tailnet.c`): joins as `tab5`, tag `tag:tab5`
+(address and home DERP region in project memory). Key: reusable, not ephemeral,
+pre-approved, tagged, 90-day expiry (MicroLink sends it on every
+registration). Policy: `tagOwners` gives `tag:tab5` to `autogroup:admin`; one
+rule `autogroup:member -> tag:tab5` (all ports); tagged devices may start
+nothing. UDP echo on port 9000; test from the laptop with
+`tailscale ping <tab5-ip>` or a UDP send to :9000. Path is DERP, not
+direct (guest isolation, no hairpin); verified 2026-12-05: 30/30 echoes,
+median RTT 32 ms, 1400-byte datagrams intact. MicroLink logs at INFO include
+the tailnet's user/domain name in the MapResponse dump.
+
+Network: the Tab5 joins the **2.4 GHz guest SSID** (client isolation), never
+the primary SSID, while the C6 runs unverified factory firmware. The firmware
+runs a LAN isolation self-test after connecting (`lan_probe.c`). Gateway
+settings are read-only for us; gateway model and subnets are in project
+memory. Verified 2026-12-05: both probes blocked, NTP sync and
+RTC write OK, C6 reports ESP-Hosted slave 1.4.1. After a warm reset the first
+one or two joins fail (reason 208 then 205, about 10 s) while the AP's PMF
+SA query for the old association times out; expected, not a bug.
+
+Flashing: USB-C (native USB-Serial-JTAG, enumerates as COM3,
+`VID_303A&PID_1001`). Download mode: hold power button until the green LED
+blinks, release. After flashing from that mode, power-cycle once (double-click
+off, wait 5 s, single click on): U28 keeps the boot strap low until then, so an
+RTS reset lands back in ROM. Green LED off with the status screen up is our
+firmware running normally. esptool: `C:\Espressif\tools\python\v5.5.3\venv\Scripts\esptool.exe`
+(4.12.dev1); IDF shell: `C:\Espressif\tools\Microsoft.v5.5.3.PowerShell_profile.ps1`.
+
+Unit: ESP32-P4 rev v1.3, 16 MB flash (MAC and security/eFuse state in
+project memory).
+
+## Hardware map
+
+**SoC:** ESP32-P4NRW32, 2x RISC-V HP @ 360 MHz + LP core @ 40 MHz, 16 MB
+flash, 32 MB octal PSRAM.
+
+**Internal I2C (SDA G31, SCL G32)**, shared by everything below and exposed on
+M5-Bus pins 17/18:
+
+| Addr | Device |
+|---|---|
+| 0x10 | ES8388 codec (DAC to NS4150B 1 W amp, 3.5 mm jack) |
+| 0x14 | GT911 touch (ILI9881C panel variant only) |
+| 0x32 | RX8130CE RTC (supercap backed) |
+| 0x40 | ES7210 mic ADC / AEC (dual mic) |
+| 0x41 | INA226 power monitor |
+| 0x43 | PI4IOE5V6408 #1 (BSP `bsp_io_expander_init`): P0 antenna select (1 = external MMCX), P1 SPK_EN, P2 EXT5V_EN, P4 LCD_RST, P5 TP_RST, P6 CAM_RST, P7 HP_DET |
+| 0x44 | PI4IOE5V6408 #2 (BSP `bsp_io_expander1_init`, schematic U7): P0 WLAN_PWR_EN (C6 load switch), P1/P2 NC, P3 USB5V_EN, P4 PWROFF_PULSE, P5 nCHG_QC_EN, P6 CHG_STAT (IP2326 LED pin via 5.1k), P7 CHG_EN; nINT not connected |
+| 0x55 | ST7123 / ST7121 integrated touch (newer panel variants) |
+| 0x68 | BMI270 IMU |
+| (SCCB) | SC2356 camera, MCLK G36 |
+
+**Display:** three panel variants by build date: ILI9881C+GT911 (2025-05),
+ST7123 (2025-10), ST7121 (2026-04). **This unit: ST7121** (BSP "board
+version 3", ST712x touch at 0x55, touch FW 1; the BSP auto-detects). Panel is
+720x1280 portrait; the status screen rotates to 1280x720 with
+`LV_DISPLAY_ROTATION_90` (as the factory did). Backlight G22, TP_INT G23.
+
+**I2S (codec + ADC):** MCLK G30, SCLK G27, LRCK G29, DSDIN G26 (to ES8388),
+ASDOUT G28 (from ES7210).
+
+**ESP32-C6 (SDIO2):** D0 G11, D1 G10, D2 G9, D3 G8, CMD G13, CLK G12,
+RESET G15, IO2 G14. Power gated by WLAN_PWR_EN on PI4IO #2.
+
+**microSD:** SDIO D0-D3 G39-G42, CLK G43, CMD G44 (SPI: MISO G39, CS G42,
+SCK G43, MOSI G44).
+
+**RS485 (SIT3088, HC1.25-6P):** RX G21, TX G20, DIR G34; switchable 120 ohm
+termination.
+
+**PORT.A (HY2.0-4P):** G53 (yellow), G54 (white), 5 V switched by EXT5V_EN.
+
+**M5-Bus (rear 30-pin):** 2 G16, 4 G17, 7 G18 (MOSI), 8 G45, 9 G19 (MISO),
+10 G52, 11 G5 (SCK), 13 G38 (RXD0), 14 G37 (TXD0), 15 G7, 16 G6,
+17 G31, 18 G32, 19 G3, 20 G4, 21 G2, 22 G48, 23 G47, 24 G35, 26 G51;
+1/3/5 GND, 6 EN, 12 3V3, 28 5V, 25/27/29 HVIN, 30 BAT.
+
+**Power (schematic p5):** NP-F550 7.4 V 2S pack (kit only), 6.0 V cutoff.
+Pack -> Q5 reverse-polarity FET -> R39 5 mOhm shunt (INA226 0x41) ->
+SYS_BAT_2S -> SY8113 buck (EN = MPWR_EN) -> SYS_5VBUS. USB-C VBUS feeds
+SYS_5VBUS through the U34 ideal diode, so on USB the pack carries no load.
+IP2326 boost charger: input USB_5VIN (or PRE_5V) via Schottky, output
+SYS_BAT_2S. MP4560 is a buck from SYS_VIN (external DC in) to PRE_5V, not
+from the pack. INA226 current: positive = discharging (verified: +78 mA
+unplugged, no display).
+
+**USB / boot (verified in schematic):** USB-C goes to the P4 full-speed PHY
+on GPIO24/25 (USB-Serial-JTAG in ROM). USB-A goes to the high-speed OTG
+controller as a host port. U28, a PMS150G-U06 power controller (factory-
+programmed, 6-pin), reads the power button and drives MPWR_EN (main power),
+the green LED and BOOT_GPIO35. So download mode is a hardware strap at
+power-up: the P4 boots mask ROM and no flash code runs. The CH9102F USB-UART
+footprint (U32) is not fitted. No USB connection from the C6 was found.
+
+**C6 programming (verified in schematic):** J1 "C6_ISP" (6-pin) carries
+WLAN_3.3V, GND, RF_C6_TXD, RF_C6_RXD, RF_C6_RST (EN) and RF_C6_IO9 (boot
+strap, 10K pull-up). The C6's IO9 is not wired to the P4, so the P4 cannot put
+the C6 into ROM download mode; the only paths are J1 with a 3.3 V USB-UART
+adapter (ROM, no C6 firmware involved) or ESP-Hosted OTA through the running
+C6 firmware. M5Stack's `flash.sh` is a plain `esptool write_flash 0x0`, so
+J1 is how they program it. The C6 does the WPA handshake: it holds the Wi-Fi
+password and has direct LAN access.
+
+## Invariants & "do not regress"
+
+- `sdkconfig.defaults` must set `CONFIG_ESP32P4_SELECTS_REV_LESS_V3=y`.
+  **Why:** IDF 5.5.3 defaults to P4 rev >= v3.01 and the bootloader refuses
+  this rev v1.3 chip; v3.x and v1.x silicon are not binary compatible.
+- Power the C6 (`bsp_feature_enable(BSP_FEATURE_WIFI, true)`) before
+  `esp_wifi_init()`. **Why:** ESP-Hosted 1.4.0 resets the C6 and runs
+  `sdmmc_card_init` once, inside `esp_wifi_init()`; if the C6 is unpowered
+  the SDIO task exits and Wi-Fi never comes up. At cold boot the expander
+  pin defaults low, so the C6 starts off.
+- ESP-Hosted host stays at 1.4.0 / esp_wifi_remote 0.8.5 while the C6 runs
+  its factory slave (V1.4.1); upgrade both sides together. The three
+  `ESP_HOSTED_HOST_USB_*` int stubs in `main/Kconfig.projbuild` work around
+  idf-component-manager 2.4.7 evaluating esp_hosted 3.1.0's manifest; remove
+  them when moving to esp_hosted 3.x.
+- `power_init()` enables charging at boot in the factory order: 0x44 P5 low,
+  50 ms, P7 high. **Why:** undriven, R59 holds IP2326 EN low (no charging)
+  and the BSP driver leaves both pins floating. P5 is not a quick-charge
+  switch: it changes the fake NTC divider (no thermistor on the pack); low =
+  49.9k = normal band, full rate; high/floating = 24.95k = "hot", half rate.
+  The charger's QC pins (DP/DM) are unconnected.
+- 0 mA on USB at >= 8.0 V is normal: after a completed charge the IP2326
+  restarts only below 8.0 V (secondhand: done.land summary; the official
+  datasheet was not readable). Re-plugging USB at 8.09 V did not start a charge.
+- Only flash images we built ourselves. The factory and LCD Wizard images
+  were erased 2026-12-05 (`erase-flash`); if a third-party image is ever put
+  back, return to connecting only in download mode (power off, lock the PC,
+  plug in, hold power until green blinks), where only the mask ROM runs.
+- SDIO D1 is set with `CONFIG_ESP_HOSTED_SDIO_PRIV_PIN_D1_4BIT_BUS=10`.
+  **Why:** in esp_hosted 1.4.0 `..._SDIO_PIN_D1` is derived and silently
+  ignored in sdkconfig.defaults; D1 then defaults to 15, the C6 reset GPIO,
+  and the SDIO card init times out (abort, reboot loop).
+- `CONFIG_LWIP_IP4_REASSEMBLY=y`. **Why:** the tailnet MTU is 1280, so a peer
+  IP-fragments UDP payloads above 1252 bytes; with reassembly off (the IDF
+  default) lwIP drops them silently (measured: 1252 OK, 1253 lost).
+- `esp_wifi_set_ps(WIFI_PS_NONE)` after `esp_wifi_start()`. **Why:** default
+  modem sleep holds inbound packets until DTIM; tailnet echo median RTT was
+  107 ms (max 312) with it, 32 ms without.
+- Start the tailnet after the clock is valid (NTP or RTC): MicroLink verifies
+  DERP TLS certificates by date. An empty `TS_AUTH_KEY` keeps it off; MicroLink
+  would otherwise fall back to interactive login.
+- `espefuse summary` (4.12.dev1) crashes on P4 v1.x (`KeyError` on
+  `WAFER_VERSION_MAJOR_HI`). Use `esptool get_security_info` instead.
+- LCD_RST (PI4IO #1 P4): drive low as push-pull/open-drain, release high as
+  input with pull-up. **Why:** driving it high push-pull destabilises the
+  shared I2C bus (vendor note; fixed in M5Unified 0.2.23 / M5GFX 0.2.30).
+- Every on-board peripheral, including touch and camera SCCB, sits on the one
+  G31/G32 bus. **Why:** a hung slave or a bad expander config takes down
+  display reset, touch, audio, charger control and Wi-Fi power together.
+- After an abrupt power cut, wait 5 s before power-on. **Why:** vendor note,
+  BMI270 may otherwise fail to initialise.
+- Charging only runs once the firmware has booted and initialised the
+  charger path. Below 6 V the pack enters protection: remove, reset, reinsert,
+  charge over USB-C.
+
+## Open questions / known gaps
+
+- Tailnet re-registration: MicroLink sends the auth key on every boot. Not yet
+  tested whether the Tab5 rejoins with the key removed (stored node key only)
+  or after the key expires; if it does, revoke the key after joining.
+- Charging not yet observed: confirm negative INA226 current on USB once the
+  pack is below 8.0 V (it was 8.09 V on 2026-12-05).
+- PI4IO #2 (0x44) read from the schematic 2026-12-05. #1 (0x43) P1 SPK_EN and
+  P2 EXT5V_EN come from factory code, not yet checked on the schematic.
+- Camera part: product page says SC2356, LCD Wizard preset says SC202CS.
+  Check the sensor ID at runtime.
+- C6 firmware: runs ESP-Hosted slave 1.4.1 (reported at runtime 2026-12-05,
+  unchanged by the LCD Wizard flash); current esp_hosted hosts (2.x) need it
+  updated. Prefer our own build of Espressif's slave firmware, pushed from
+  the P4 over SDIO, over third-party prebuilt updaters.
