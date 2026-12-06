@@ -12,9 +12,11 @@
 #include "esp_timer.h"
 #include "lvgl.h"
 
+#include "devname.h"
 #include "power.h"
 #include "status.h"
 #include "ui_priv.h"
+#include "ui_devname.h"
 #include "ui_wifi.h"
 
 static const char *TAG = "ui";
@@ -148,6 +150,21 @@ static void on_wifi_card(lv_event_t *e)
     ui_wifi_picker_open();
 }
 
+static void on_rename(lv_event_t *e)
+{
+    (void)e;
+    ui_devname_open();
+}
+
+// Makes o tappable with a pressed look, children not tappable.
+static void make_tappable(lv_obj_t *o, lv_event_cb_t cb)
+{
+    lv_obj_add_flag(o, LV_OBJ_FLAG_CLICKABLE);
+    clear_clickable(o);
+    lv_obj_set_style_bg_color(o, lv_color_hex(C_RAISED), LV_STATE_PRESSED);
+    lv_obj_add_event_cb(o, cb, LV_EVENT_CLICKED, NULL);
+}
+
 static int clamp_pct(float x)
 {
     return x < 0 ? 0 : x > 100 ? 100 : (int)(x + 0.5f);
@@ -159,11 +176,26 @@ static void build(lv_obj_t *scr, const lv_font_t *clock_font)
     lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, 0);
     lv_obj_remove_flag(scr, LV_OBJ_FLAG_SCROLLABLE);
 
-    // Header: title left, status chips right.
-    lv_obj_t *title = label(scr, &lv_font_montserrat_36, C_TEXT, "Tab5");
-    lv_obj_set_pos(title, PAD, PAD - 6);
-    lv_obj_t *sub = label(scr, &lv_font_montserrat_20, C_MUTED, "tab5_tailnet  |  ESP32-P4 + ESP32-C6");
-    lv_obj_align_to(sub, title, LV_ALIGN_OUT_RIGHT_BOTTOM, 20, -6);
+    // Header: device name (tap to rename) left, status chips right.
+    lv_obj_t *head = lv_obj_create(scr);
+    lv_obj_remove_style_all(head);
+    lv_obj_remove_flag(head, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_size(head, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(head, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(head, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_END);
+    lv_obj_set_style_pad_column(head, 14, 0);
+    lv_obj_set_style_pad_hor(head, 8, 0);
+    lv_obj_set_style_pad_ver(head, 2, 0);
+    lv_obj_set_style_radius(head, 10, 0);
+    lv_obj_set_style_bg_opa(head, LV_OPA_COVER, LV_STATE_PRESSED);
+    lv_obj_set_pos(head, PAD - 8, PAD - 8);
+    lv_obj_t *title = label(head, &lv_font_montserrat_36, C_TEXT, devname_active());
+    lv_label_set_long_mode(title, LV_LABEL_LONG_DOT);
+    lv_obj_set_style_max_width(title, 540, 0);
+    label(head, &lv_font_montserrat_28, C_MUTED, LV_SYMBOL_EDIT);
+    lv_obj_t *sub = label(head, &lv_font_montserrat_20, C_MUTED, "ESP32-P4 + ESP32-C6");
+    lv_obj_set_style_pad_bottom(sub, 4, 0);
+    make_tappable(head, on_rename);
 
     lv_obj_t *chips = lv_obj_create(scr);
     lv_obj_remove_style_all(chips);
@@ -206,10 +238,7 @@ static void build(lv_obj_t *scr, const lv_font_t *clock_font)
     w.wifi_bar = bar(rssi_row, 260);
     w.wifi_rssi = label(rssi_row, &lv_font_montserrat_28, C_TEXT, "");
     w.wifi_gw = label(c, &lv_font_montserrat_20, C_MUTED, "");
-    lv_obj_add_flag(c, LV_OBJ_FLAG_CLICKABLE);
-    clear_clickable(c);
-    lv_obj_set_style_bg_color(c, lv_color_hex(C_RAISED), LV_STATE_PRESSED);
-    lv_obj_add_event_cb(c, on_wifi_card, LV_EVENT_CLICKED, NULL);
+    make_tappable(c, on_wifi_card);
 
     // Bottom row.
     int x = PAD;
@@ -232,13 +261,14 @@ static void build(lv_obj_t *scr, const lv_font_t *clock_font)
     lv_obj_set_width(iso_note, CARD_W - 44);
 
     x += CARD_W + GAP;
-    c = card(scr, x, ROW_Y, CARD_W, ROW_H, "SYSTEM");
+    c = card(scr, x, ROW_Y, CARD_W, ROW_H, "SYSTEM  |  RENAME");
     w.sys_up = label(c, &lv_font_montserrat_36, C_TEXT, "");
     w.sys_heap = label(c, &lv_font_montserrat_20, C_MUTED, "");
     w.sys_chip = label(c, &lv_font_montserrat_20, C_MUTED, "");
     char idf[48];
     snprintf(idf, sizeof(idf), "IDF %s", esp_app_get_description()->idf_ver);
     label(c, &lv_font_montserrat_20, C_MUTED, idf);
+    make_tappable(c, on_rename);
 
     x += CARD_W + GAP;
     c = card(scr, x, ROW_Y, CARD_W, ROW_H, "TAILNET");

@@ -9,6 +9,9 @@ live status screen.
   enter a password on the on-screen keyboard, switch networks or forget one.
   A switch that gets no IP within 20 s falls back to the previous network;
   repeated drops move to the strongest saved network in range.
+- **Device name** (default `M5STACK-TAB5`): the DHCP hostname your router
+  shows and the tailnet name (Tailscale shows it in lowercase). Tap the name
+  at the top left, or the System tile, to edit it; saving restarts the device.
 - **Time:** NTP sync, written to the RX8130CE RTC and restored from it at boot
   (RTC times older than the build are rejected).
 - **LAN isolation self-test:** while on the network named in `LAN_PROBE_SSID`
@@ -58,7 +61,8 @@ compiled in. `main/secrets.h` (copy of `secrets.h.example`) is optional:
 | `TS_AUTH_KEY` | Tailscale auth key, as a quoted string. Empty or absent: the tailnet stays off. |
 
 `idf.py menuconfig`, menu **Tab5 app**: time zone (`APP_TZ`, POSIX format),
-two NTP servers, and the device name on the tailnet (default `tab5`). Menu
+two NTP servers, and the default device name (`APP_DEVICE_NAME`; a name saved
+on screen overrides it). Menu
 **MicroLink V2 Configuration**: `ML_DERP_REGION` is the home relay region;
 MicroLink does no latency-based selection, so set the one nearest you
 (`PreferredDERP` in `tailscale netcheck --format=json`; the default here is 10,
@@ -160,7 +164,9 @@ Things that cost time and are not in the vendor docs:
 | `firmware/main/tailnet.c` | MicroLink start, status polling, UDP echo |
 | `firmware/main/ui.c` | LVGL status screen |
 | `firmware/main/ui_wifi.c` | Wi-Fi picker: scan list, password entry, on-screen keyboard |
+| `firmware/main/ui_devname.c` | Device name editor |
 | `firmware/main/ui_common.c` | Widget helpers shared by the overlays |
+| `firmware/main/devname.c` | Device name in NVS, validation |
 
 ## Known gaps
 

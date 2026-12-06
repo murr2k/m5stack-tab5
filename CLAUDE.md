@@ -64,7 +64,14 @@ fallback, forget. Saved networks: NVS namespace `wifi_nets`, max 8, most
 recent first. Touch needs no extra mapping: LVGL rotates pointer input with
 `LV_DISPLAY_ROTATION_90` (a tap at 1004,161 hit the Wi-Fi tile).
 
-Tailnet (MicroLink 2.3.0, `tailnet.c`): joins as `tab5`, tag `tag:tab5`
+Device name (`devname.c`, `ui_devname.c`): default `CONFIG_APP_DEVICE_NAME`
+= `M5STACK-TAB5`, saved in NVS namespace `device`; used as the DHCP hostname
+(`esp_netif_set_hostname` before DHCP starts; lwIP's default was `espressif`)
+and the MicroLink device name. Edited by tapping the header or the System
+tile; saving restarts, since both consumers read it once at boot.
+
+Tailnet (MicroLink 2.3.0, `tailnet.c`): joins under the device name
+(Tailscale lowercases it; the node was named `tab5` before 2026-12-05), tag `tag:tab5`
 (address and home DERP region in project memory). Key: reusable, not ephemeral,
 pre-approved, tagged, 90-day expiry (MicroLink sends it on every
 registration). Policy: `tagOwners` gives `tag:tab5` to `autogroup:admin`; one

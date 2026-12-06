@@ -12,6 +12,7 @@
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#include "devname.h"
 #include "status.h"
 #include "wifi_store.h"
 
@@ -437,6 +438,10 @@ esp_err_t wifi_sta_start(void)
         return err;
     }
     s_netif = esp_netif_create_default_wifi_sta();
+    // DHCP option 12; must be set before the DHCP client starts.
+    if (esp_netif_set_hostname(s_netif, devname_active()) != ESP_OK) {
+        ESP_LOGW(TAG, "could not set hostname \"%s\"", devname_active());
+    }
 
     ESP_RETURN_ON_ERROR(esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, on_event, NULL), TAG, "reg");
     ESP_RETURN_ON_ERROR(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, on_event, NULL), TAG, "reg");

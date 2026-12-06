@@ -21,6 +21,7 @@
 #include "freertos/task.h"
 #include "nvs_flash.h"
 
+#include "devname.h"
 #include "lan_probe.h"
 #include "power.h"
 #include "rtc_rx8130.h"
@@ -213,10 +214,6 @@ void app_main(void)
 
     board_init();
     rtc_restore();
-    // Screen up before Wi-Fi so the connect phase is visible. Not fatal.
-    if (ui_start() != ESP_OK) {
-        ESP_LOGE(TAG, "status screen failed; continuing headless");
-    }
 
     esp_err_t err = nvs_flash_init();
     if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
@@ -224,8 +221,13 @@ void app_main(void)
         err = nvs_flash_init();
     }
     ESP_ERROR_CHECK(err);
-
+    devname_load(); // before the screen (title) and Wi-Fi (DHCP hostname)
     wifi_store_load();
+
+    // Screen up before Wi-Fi so the connect phase is visible. Not fatal.
+    if (ui_start() != ESP_OK) {
+        ESP_LOGE(TAG, "status screen failed; continuing headless");
+    }
     ESP_ERROR_CHECK(wifi_sta_start());
     log_c6_version();
 
@@ -246,7 +248,7 @@ void app_main(void)
     }
 
     // After NTP (or the RTC): MicroLink verifies TLS certificates by date.
-    tailnet_start(TS_AUTH_KEY, CONFIG_APP_TAILNET_NAME);
+    tailnet_start(TS_AUTH_KEY, devname_active());
 
     // Poll the AP every 5 s for the screen (RSSI), log everything every 60 s.
     for (int i = 1;; i++) {
