@@ -1,0 +1,37 @@
+# Workaround for idf-component-manager 2.4.7 (ESP-IDF 5.5.3): while solving,
+# it reads the manifest of the newest espressif/esp_hosted (3.1.0) because
+# esp_wifi_remote accepts esp_hosted >=0.0.6. That manifest gates optional
+# USB-host dependencies on these options, which only exist in esp_hosted 3.x,
+# and the configure step aborts with "Missing required kconfig option after
+# retry" even though 1.4.0 is what gets selected. Declaring them here as
+# int 0 makes the conditions ("== 1") evaluate to false. They carry prompts
+# because Kconfiglib left hidden versions out of sdkconfig.json, which is
+# what the component manager reads.
+# Remove when esp_hosted is upgraded to 3.x (it defines them itself).
+menu "Workarounds (leave at 0)"
+    config ESP_HOSTED_HOST_USB_CDC_ACM_MANIFEST
+        int "esp_hosted 3.x USB CDC-ACM manifest stub"
+        default 0
+    config ESP_HOSTED_HOST_USB_CHERRYUSB_MANIFEST
+        int "esp_hosted 3.x CherryUSB manifest stub"
+        default 0
+    config ESP_HOSTED_HOST_USB_RNDIS_MANIFEST
+        int "esp_hosted 3.x RNDIS manifest stub"
+        default 0
+endmenu
+
+menu "Tab5 app"
+    config APP_TZ
+        string "POSIX time zone for local-time logs"
+        default "PST8PDT,M3.2.0,M11.1.0"
+        help
+            The RTC and system clock run in UTC; this only affects display.
+
+    config APP_NTP_SERVER1
+        string "NTP server 1"
+        default "pool.ntp.org"
+
+    config APP_NTP_SERVER2
+        string "NTP server 2"
+        default "time.cloudflare.com"
+endmenu

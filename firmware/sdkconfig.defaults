@@ -1,0 +1,53 @@
+CONFIG_IDF_TARGET="esp32p4"
+
+# This unit is ESP32-P4 rev v1.3. IDF 5.5.3 defaults to rev >= v3.01, whose
+# bootloader refuses v1.x silicon; the two families are binary-incompatible.
+CONFIG_ESP32P4_SELECTS_REV_LESS_V3=y
+CONFIG_ESP32P4_REV_MIN_100=y
+
+# Flash and PSRAM (16 MB QIO flash, 32 MB HEX PSRAM)
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
+CONFIG_ESPTOOLPY_FLASHFREQ_80M=y
+CONFIG_SPIRAM=y
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+
+# Console on the USB-C port (USB-Serial-JTAG)
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+
+CONFIG_FREERTOS_HZ=1000
+
+# Wi-Fi through the ESP32-C6 over SDIO (ESP-Hosted). Pins and timing copied
+# from M5Stack's factory sdkconfig.
+CONFIG_ESP_HOSTED_SDIO_HOST_INTERFACE=y
+CONFIG_ESP_HOSTED_IDF_SLAVE_TARGET="esp32c6"
+CONFIG_SLAVE_IDF_TARGET_ESP32C6=y
+CONFIG_ESP_HOSTED_SDIO_4_BIT_BUS=y
+CONFIG_ESP_HOSTED_SDIO_CLOCK_FREQ_KHZ=40000
+CONFIG_ESP_HOSTED_SDIO_PIN_CMD=13
+CONFIG_ESP_HOSTED_SDIO_PIN_CLK=12
+CONFIG_ESP_HOSTED_SDIO_PIN_D0=11
+# esp_hosted 1.4.0: D1 is set through the PRIV symbol; ..._PIN_D1 is derived
+# and setting it here is silently ignored (leaves the P4 EV board default 15,
+# which collides with the C6 reset GPIO).
+CONFIG_ESP_HOSTED_SDIO_PRIV_PIN_D1_4BIT_BUS=10
+CONFIG_ESP_HOSTED_SDIO_PIN_D2=9
+CONFIG_ESP_HOSTED_SDIO_PIN_D3=8
+CONFIG_ESP_HOSTED_SDIO_GPIO_RESET_SLAVE=15
+CONFIG_ESP_HOSTED_SDIO_RESET_ACTIVE_LOW=y
+CONFIG_ESP_HOSTED_SDIO_OPTIMIZATION_RX_STREAMING_MODE=y
+
+# SNTP: up to three servers
+CONFIG_LWIP_SNTP_MAX_SERVERS=3
+
+# Display / LVGL (status screen). ~294 PPI panel: body text needs 20-48 px.
+CONFIG_LV_FONT_MONTSERRAT_20=y
+CONFIG_LV_FONT_MONTSERRAT_28=y
+CONFIG_LV_FONT_MONTSERRAT_36=y
+CONFIG_LV_FONT_MONTSERRAT_48=y
+# Large clock: TinyTTF renders the embedded Montserrat TTF at any size.
+CONFIG_LV_USE_TINY_TTF=y
+# lv_malloc -> malloc, so big allocations (glyph caches) can land in PSRAM
+# instead of a fixed 64 KB internal pool.
+CONFIG_LV_USE_CLIB_MALLOC=y

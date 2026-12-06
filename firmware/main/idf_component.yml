@@ -1,0 +1,13 @@
+dependencies:
+  idf: ">=5.5"
+  # Board support: I2C bus, PI4IOE5V6408 expanders, later display/touch/audio.
+  espressif/m5stack_tab5: "1.3.4"
+  # 2.9.x guards the DPI callback on_frame_buf_complete with IDF >= 5.5.0, but
+  # IDF 5.5.3 only has on_refresh_done. 2.8.0 uses on_refresh_done.
+  # Lift when moving to an IDF that has on_frame_buf_complete.
+  espressif/esp_lvgl_port: "~2.8.0"
+  # Wi-Fi via the ESP32-C6 over SDIO. Host versions pinned to what the factory
+  # firmware ships with, because the C6 still runs its factory ESP-Hosted
+  # slave (V1.4.1). Bump both only together with a C6 firmware update.
+  espressif/esp_hosted: "1.4.0"
+  espressif/esp_wifi_remote: "0.8.5"
