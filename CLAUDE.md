@@ -229,6 +229,10 @@ password and has direct LAN access.
   other network they are unreachable anyway and a PASS would mean nothing.
 - `espefuse summary` (4.12.dev1) crashes on P4 v1.x (`KeyError` on
   `WAFER_VERSION_MAJOR_HI`). Use `esptool get_security_info` instead.
+- Touch runs in `LV_INDEV_MODE_TIMER` at 16 ms (`ui_start`). **Why:** the BSP
+  sets event mode (read on TP_INT), and the ST7121 raises INT only on press
+  and release; in event mode LVGL saw taps but no drags (no swipes, no list
+  scrolling). Verified 2026-12-05.
 - LCD_RST (PI4IO #1 P4): drive low as push-pull/open-drain, release high as
   input with pull-up. **Why:** driving it high push-pull destabilises the
   shared I2C bus (vendor note; fixed in M5Unified 0.2.23 / M5GFX 0.2.30).

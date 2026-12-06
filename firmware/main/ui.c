@@ -506,6 +506,14 @@ esp_err_t ui_start(void)
 
     bsp_display_lock(0);
     lv_display_set_rotation(disp, LV_DISPLAY_ROTATION_90);
+    // The BSP puts touch in event mode (read only when TP_INT fires). The
+    // ST7121 raises INT on press and release but not while a finger moves,
+    // so LVGL saw taps but no drags: poll it instead.
+    lv_indev_t *touch = bsp_display_get_input_dev();
+    if (touch) {
+        lv_indev_set_mode(touch, LV_INDEV_MODE_TIMER);
+        lv_timer_set_period(lv_indev_get_read_timer(touch), 16);
+    }
     lv_font_t *clock_font = lv_tiny_ttf_create_data(s_ttf_start, s_ttf_end - s_ttf_start, CLOCK_PX);
     if (!clock_font) {
         ESP_LOGW(TAG, "TinyTTF font failed, using Montserrat 48");

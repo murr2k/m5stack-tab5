@@ -117,6 +117,10 @@ Things that cost time and are not in the vendor docs:
   `CONFIG_ESP32P4_SELECTS_REV_LESS_V3=y`. Check yours with
   `esptool.py chip_id` and remove that line on v3.x silicon; the two are not
   binary compatible.
+- **Touch on the ST712x panels.** The BSP registers touch in LVGL event mode
+  (read only when TP_INT fires). The ST7121 raises INT on press and release,
+  not while a finger moves, so taps work and swipes never register. The
+  firmware switches the input device to polling (16 ms).
 - **C6 power.** The C6 sits behind a load switch on PI4IOE5V6408 #2 (I2C
   0x44, P0), low at cold boot. It must be powered before `esp_wifi_init()`,
   which is where ESP-Hosted 1.4.0 resets and probes it once.
