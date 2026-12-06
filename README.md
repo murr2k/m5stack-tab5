@@ -4,12 +4,17 @@ ESP-IDF firmware for the [M5Stack Tab5](https://docs.m5stack.com/en/core/Tab5)
 (ESP32-P4 + ESP32-C6) that turns it into a node on a Tailscale tailnet, with a
 live status screen.
 
-- **Wi-Fi** through the on-board ESP32-C6 (ESP-Hosted over SDIO), station mode.
+- **Wi-Fi** through the on-board ESP32-C6 (ESP-Hosted over SDIO), station mode,
+  with up to 8 saved networks. Tap the Wi-Fi tile to open a picker: scan,
+  enter a password on the on-screen keyboard, switch networks or forget one.
+  A switch that gets no IP within 20 s falls back to the previous network;
+  repeated drops move to the strongest saved network in range.
 - **Time:** NTP sync, written to the RX8130CE RTC and restored from it at boot
   (RTC times older than the build are rejected).
-- **LAN isolation self-test:** after joining, it tries TCP connects to hosts on
-  your private LAN and expects every one to fail. Meant for running the device
-  on a guest network.
+- **LAN isolation self-test:** while on the network named in `LAN_PROBE_SSID`
+  it tries TCP connects to hosts on your private LAN and expects every one to
+  fail. Meant for running the device on a guest network; on other networks the
+  tile shows N/A.
 - **Battery:** enables the IP2326 charger (left disabled by the BSP) and
   reports pack voltage and current from the INA226.
 - **Status screen:** 1280x720 LVGL 9 dashboard with clock, Wi-Fi, battery,
@@ -31,22 +36,25 @@ LVGL, ESP-Hosted and MicroLink on the first build.
 ```sh
 git clone https://github.com/murr2k/m5stack-tab5
 cd m5stack-tab5/firmware
-cp main/secrets.h.example main/secrets.h   # then edit it; it is gitignored
+cp main/secrets.h.example main/secrets.h   # optional; gitignored
 idf.py build
 idf.py -p PORT flash monitor               # e.g. COM3 or /dev/ttyACM0
 ```
+
+On first boot there is no saved network: tap the Wi-Fi tile and pick one.
 
 `sdkconfig` is generated from `sdkconfig.defaults` once and then wins. After
 changing the defaults, delete `firmware/sdkconfig` to regenerate it.
 
 ### Configuration
 
-`main/secrets.h` (copy of `secrets.h.example`):
+Wi-Fi networks are only added on the screen; no Wi-Fi credentials are
+compiled in. `main/secrets.h` (copy of `secrets.h.example`) is optional:
 
 | Define | Meaning |
 |---|---|
-| `WIFI_SSID`, `WIFI_PASSWORD` | 2.4 GHz network (the C6 has no 5 GHz radio). A guest network is recommended. |
-| `LAN_PROBE_TARGETS` | `host:port` pairs on your private LAN that must be unreachable from the device. |
+| `LAN_PROBE_SSID` | Name (no password) of the guest network the isolation test belongs to. |
+| `LAN_PROBE_TARGETS` | `host:port` pairs on your private LAN that must be unreachable from the device. Probed only while on `LAN_PROBE_SSID`. |
 | `TS_AUTH_KEY` | Tailscale auth key, as a quoted string. Empty or absent: the tailnet stays off. |
 
 `idf.py menuconfig`, menu **Tab5 app**: time zone (`APP_TZ`, POSIX format),
@@ -128,9 +136,10 @@ Things that cost time and are not in the vendor docs:
 
 ## Security notes
 
-- The Wi-Fi password and auth key are compiled into the image, MicroLink
-  stores its node keys in NVS unencrypted, and flash encryption is off. Treat a
-  built binary, and the device itself, as holding those credentials.
+- The auth key is compiled into the image; Wi-Fi passwords saved on screen
+  and MicroLink's node keys are stored in NVS unencrypted; flash encryption is
+  off. Treat a built binary, and the device itself, as holding those
+  credentials.
 - The C6 performs the WPA handshake, so it holds the Wi-Fi password and sits
   on the LAN. Tailnet traffic is encrypted on the P4: the C6 only carries
   WireGuard packets and the encrypted control connection.
@@ -143,13 +152,15 @@ Things that cost time and are not in the vendor docs:
 | Path | Contents |
 |---|---|
 | `firmware/main/main.c` | Boot order: board init, RTC restore, UI, Wi-Fi, isolation test, NTP, tailnet |
-| `firmware/main/wifi_sta.c` | Station mode over ESP-Hosted, link status polling |
+| `firmware/main/wifi_sta.c` | Station mode over ESP-Hosted: connect, scan, switch with fallback, roaming |
+| `firmware/main/wifi_store.c` | Saved networks in NVS, most recently used first |
 | `firmware/main/lan_probe.c` | LAN isolation self-test |
 | `firmware/main/rtc_rx8130.c` | RX8130CE RTC driver |
 | `firmware/main/power.c` | Charger enable, INA226 sampling |
 | `firmware/main/tailnet.c` | MicroLink start, status polling, UDP echo |
 | `firmware/main/ui.c` | LVGL status screen |
-| `firmware/main/status.c` | Shared state between the tasks and the UI |
+| `firmware/main/ui_wifi.c` | Wi-Fi picker: scan list, password entry, on-screen keyboard |
+| `firmware/main/ui_common.c` | Widget helpers shared by the overlays |
 
 ## Known gaps
 
@@ -159,6 +170,8 @@ Things that cost time and are not in the vendor docs:
   direct.
 - Not yet tested: whether the device can rejoin with the auth key removed or
   expired.
+- The picker lists networks by SSID only: hidden networks cannot be added,
+  and the built-in fonts show non-ASCII SSID characters as boxes.
 
 ## License
 

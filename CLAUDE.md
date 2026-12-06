@@ -50,9 +50,19 @@ idf.py build                                 # first full build ~10+ min
 idf.py -p COM3 flash monitor
 ```
 
-`main/secrets.h` holds the Wi-Fi credentials, LAN probe targets and the
-Tailscale auth key (`TS_AUTH_KEY`, must be a quoted string). Never read it into
-a conversation or commit it; check its shape with count-only greps.
+`main/secrets.h` (optional) holds `LAN_PROBE_SSID` (guest network name, no
+password), the LAN probe targets and the Tailscale auth key (`TS_AUTH_KEY`,
+must be a quoted string). No Wi-Fi credentials are compiled in (removed
+2026-12-05); networks are added on screen. Never read it into a conversation
+or commit it; check its shape with count-only greps. Globs such as `*.h` or a
+recursive grep in `main/` match it too: exclude it explicitly
+(`--exclude=secrets.h`, or list files with `git ls-files`).
+
+Wi-Fi picker (`ui_wifi.c`, verified on the device 2026-12-05): tap the Wi-Fi
+tile; scan list, password entry on the LVGL keyboard, switch with 20 s
+fallback, forget. Saved networks: NVS namespace `wifi_nets`, max 8, most
+recent first. Touch needs no extra mapping: LVGL rotates pointer input with
+`LV_DISPLAY_ROTATION_90` (a tap at 1004,161 hit the Wi-Fi tile).
 
 Tailnet (MicroLink 2.3.0, `tailnet.c`): joins as `tab5`, tag `tag:tab5`
 (address and home DERP region in project memory). Key: reusable, not ephemeral,
@@ -198,6 +208,18 @@ password and has direct LAN access.
 - Start the tailnet after the clock is valid (NTP or RTC): MicroLink verifies
   DERP TLS certificates by date. An empty `TS_AUTH_KEY` keeps it off; MicroLink
   would otherwise fall back to interactive login.
+- All Wi-Fi control calls (connect, disconnect, set_config, scan) go through
+  the `wifi_mgr` task in `wifi_sta.c`. **Why:** a scan is refused while a
+  connection attempt runs, and `set_config` right after a disconnect returns
+  `ESP_ERR_WIFI_STATE` until the C6 has left the AP; one task serializes them.
+  It ignores DISCONNECTED with reason 8 (`ASSOC_LEAVE`): those come from our
+  own `esp_wifi_disconnect()`.
+- Wi-Fi networks live only in NVS. `erase-flash` (or an NVS erase) clears
+  them and MicroLink's node keys: the Tab5 then boots with no network (pick
+  one on screen) and re-registers as a new tailnet node.
+- The isolation test runs once per connection and only on `LAN_PROBE_SSID`
+  (`ISO_NA` elsewhere). **Why:** the probe targets are on the home LAN; on any
+  other network they are unreachable anyway and a PASS would mean nothing.
 - `espefuse summary` (4.12.dev1) crashes on P4 v1.x (`KeyError` on
   `WAFER_VERSION_MAJOR_HI`). Use `esptool get_security_info` instead.
 - LCD_RST (PI4IO #1 P4): drive low as push-pull/open-drain, release high as

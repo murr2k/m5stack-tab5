@@ -1,5 +1,6 @@
-// Milestone 1/1b: Wi-Fi through the ESP32-C6, NTP time sync, RX8130 RTC,
-// battery charging, and a status screen (ui.c). Logs go to the USB-C console.
+// Wi-Fi through the ESP32-C6 (saved networks, on-screen picker), NTP time
+// sync, RX8130 RTC, battery charging, a status screen (ui.c) and a tailnet
+// node (tailnet.c). Logs go to the USB-C console.
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -27,11 +28,18 @@
 #include "tailnet.h"
 #include "ui.h"
 #include "wifi_sta.h"
+#include "wifi_store.h"
 
+// Optional build-time settings (main/secrets.h.example). Wi-Fi networks are
+// not among them: they are added on the screen and saved in NVS.
 #if __has_include("secrets.h")
 #include "secrets.h"
-#else
-#error "Copy main/secrets.h.example to main/secrets.h and fill in your Wi-Fi details"
+#endif
+#ifndef LAN_PROBE_SSID
+#define LAN_PROBE_SSID ""
+#endif
+#ifndef LAN_PROBE_TARGETS
+#define LAN_PROBE_TARGETS ""
 #endif
 #ifndef TS_AUTH_KEY
 #define TS_AUTH_KEY "" // secrets.h without a tailnet key: the tailnet stays off
@@ -43,6 +51,7 @@ static const char *TAG = "app";
 #define ANTENNA_SEL_PIN IO_EXPANDER_PIN_NUM_0
 
 static bool s_rtc_ok;
+static uint32_t s_iso_gen; // connection the isolation result belongs to
 
 // struct tm (UTC) -> time_t without touching TZ (newlib has no timegm).
 static time_t tm_to_utc(const struct tm *t)
@@ -164,11 +173,38 @@ static void log_rtc_vs_system(void)
     }
 }
 
+// The probe targets are hosts on the home LAN, so the test only means
+// something on that network (LAN_PROBE_SSID). Runs once per (re)connect.
+static void isolation_check(void)
+{
+    s_iso_gen = wifi_sta_conn_gen();
+    char ssid[33];
+    wifi_sta_current_ssid(ssid, sizeof(ssid));
+    app_status_t *st;
+    if (!LAN_PROBE_TARGETS[0] || !LAN_PROBE_SSID[0] || strcmp(ssid, LAN_PROBE_SSID) != 0) {
+        st = status_lock();
+        st->iso = ISO_NA;
+        status_unlock();
+        ESP_LOGI(TAG, "isolation test skipped: \"%s\" is not the home network", ssid);
+        return;
+    }
+    st = status_lock();
+    st->iso = ISO_NOT_RUN;
+    status_unlock();
+    int blocked = 0, total = 0;
+    bool isolated = lan_probe_run(LAN_PROBE_TARGETS, &blocked, &total);
+    st = status_lock();
+    st->iso = isolated ? ISO_PASS : ISO_FAIL;
+    st->iso_blocked = blocked;
+    st->iso_total = total;
+    status_unlock();
+}
+
 void app_main(void)
 {
     esp_chip_info_t chip;
     esp_chip_info(&chip);
-    ESP_LOGI(TAG, "Tab5 milestone 1: ESP32-P4 rev v%d.%d, %d cores", chip.revision / 100, chip.revision % 100,
+    ESP_LOGI(TAG, "Tab5: ESP32-P4 rev v%d.%d, %d cores", chip.revision / 100, chip.revision % 100,
              chip.cores);
 
     setenv("TZ", CONFIG_APP_TZ, 1);
@@ -189,22 +225,17 @@ void app_main(void)
     }
     ESP_ERROR_CHECK(err);
 
-    ESP_ERROR_CHECK(wifi_sta_start(WIFI_SSID, WIFI_PASSWORD));
+    wifi_store_load();
+    ESP_ERROR_CHECK(wifi_sta_start());
     log_c6_version();
 
     if (!wifi_sta_wait_ip(pdMS_TO_TICKS(30000))) {
-        ESP_LOGE(TAG, "no IP after 30 s; still retrying in the background");
+        ESP_LOGW(TAG, "no IP after 30 s; still trying (tap the Wi-Fi tile to choose a network)");
         wifi_sta_wait_ip(portMAX_DELAY);
     }
     wifi_sta_poll(true);
     power_log();
-    int blocked = 0, total = 0;
-    bool isolated = lan_probe_run(LAN_PROBE_TARGETS, &blocked, &total);
-    app_status_t *st = status_lock();
-    st->iso = isolated ? ISO_PASS : ISO_FAIL;
-    st->iso_blocked = blocked;
-    st->iso_total = total;
-    status_unlock();
+    isolation_check();
 
     esp_sntp_config_t sntp = ESP_NETIF_SNTP_DEFAULT_CONFIG_MULTIPLE(
         2, ESP_SNTP_SERVER_LIST(CONFIG_APP_NTP_SERVER1, CONFIG_APP_NTP_SERVER2));
@@ -223,6 +254,9 @@ void app_main(void)
         bool log = i % 12 == 0;
         if (wifi_sta_is_connected()) {
             wifi_sta_poll(log);
+            if (wifi_sta_conn_gen() != s_iso_gen) {
+                isolation_check(); // new connection, possibly another network
+            }
         }
         if (!log) {
             continue;

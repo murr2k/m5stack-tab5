@@ -14,6 +14,8 @@
 
 #include "power.h"
 #include "status.h"
+#include "ui_priv.h"
+#include "ui_wifi.h"
 
 static const char *TAG = "ui";
 
@@ -21,19 +23,9 @@ static const char *TAG = "ui";
 extern const uint8_t s_ttf_start[] asm("_binary_Montserrat_Medium_ttf_start");
 extern const uint8_t s_ttf_end[] asm("_binary_Montserrat_Medium_ttf_end");
 
-#define C_BG 0x0D1117
-#define C_CARD 0x161B22
-#define C_BORDER 0x30363D
-#define C_TEXT 0xE6EDF3
-#define C_MUTED 0x8B949E
-#define C_GREEN 0x3FB950
-#define C_AMBER 0xD29922
-#define C_RED 0xF85149
-#define C_BLUE 0x58A6FF
-
-// Logical (rotated) resolution and grid.
-#define SCR_W 1280
-#define SCR_H 720
+// Logical (rotated) resolution and grid. Palette in ui_priv.h.
+#define SCR_W UI_SCR_W
+#define SCR_H UI_SCR_H
 #define PAD 24
 #define GAP 16
 #define HERO_Y 72
@@ -136,6 +128,26 @@ static lv_obj_t *bar(lv_obj_t *parent, int wd)
     return b;
 }
 
+// Makes a card one tap target: the card takes the click, its children don't.
+static void clear_clickable(lv_obj_t *o)
+{
+    uint32_t n = lv_obj_get_child_count(o);
+    for (uint32_t i = 0; i < n; i++) {
+        lv_obj_t *c = lv_obj_get_child(o, i);
+        lv_obj_remove_flag(c, LV_OBJ_FLAG_CLICKABLE);
+        clear_clickable(c);
+    }
+}
+
+static void on_wifi_card(lv_event_t *e)
+{
+    (void)e;
+    lv_point_t p;
+    lv_indev_get_point(lv_indev_active(), &p);
+    ESP_LOGI(TAG, "Wi-Fi tile tapped at %d,%d", (int)p.x, (int)p.y);
+    ui_wifi_picker_open();
+}
+
 static int clamp_pct(float x)
 {
     return x < 0 ? 0 : x > 100 ? 100 : (int)(x + 0.5f);
@@ -182,7 +194,7 @@ static void build(lv_obj_t *scr, const lv_font_t *clock_font)
     lv_obj_set_style_pad_top(w.sync, 6, 0);
 
     // Hero right: Wi-Fi.
-    lv_obj_t *c = card(scr, SCR_W - PAD - WIFI_W, HERO_Y, WIFI_W, HERO_H, "WI-FI");
+    lv_obj_t *c = card(scr, SCR_W - PAD - WIFI_W, HERO_Y, WIFI_W, HERO_H, "WI-FI  |  TAP TO CHANGE");
     w.wifi_ip = label(c, &lv_font_montserrat_48, C_MUTED, "Connecting...");
     w.wifi_line = label(c, &lv_font_montserrat_28, C_TEXT, "");
     lv_obj_t *rssi_row = lv_obj_create(c);
@@ -194,6 +206,10 @@ static void build(lv_obj_t *scr, const lv_font_t *clock_font)
     w.wifi_bar = bar(rssi_row, 260);
     w.wifi_rssi = label(rssi_row, &lv_font_montserrat_28, C_TEXT, "");
     w.wifi_gw = label(c, &lv_font_montserrat_20, C_MUTED, "");
+    lv_obj_add_flag(c, LV_OBJ_FLAG_CLICKABLE);
+    clear_clickable(c);
+    lv_obj_set_style_bg_color(c, lv_color_hex(C_RAISED), LV_STATE_PRESSED);
+    lv_obj_add_event_cb(c, on_wifi_card, LV_EVENT_CLICKED, NULL);
 
     // Bottom row.
     int x = PAD;
@@ -274,8 +290,12 @@ static void refresh_wifi(const app_status_t *st)
 {
     char buf[64];
     if (!st->wifi_up) {
-        set_text(w.wifi_ip, "Connecting...");
+        set_text(w.wifi_ip, "Not connected");
         set_color(w.wifi_ip, C_MUTED, LV_PART_MAIN);
+        set_text(w.wifi_line, st->wifi_note[0] ? st->wifi_note : "Starting Wi-Fi");
+        lv_bar_set_value(w.wifi_bar, 0, LV_ANIM_OFF);
+        set_text(w.wifi_rssi, "");
+        set_text(w.wifi_gw, "Tap to choose a network");
         set_text(w.wifi_chip, LV_SYMBOL_WIFI " offline");
         set_color(w.wifi_chip, C_RED, LV_PART_MAIN);
         return;
@@ -349,6 +369,12 @@ static void refresh_isolation(const app_status_t *st)
         snprintf(buf, sizeof(buf), "%d of %d LAN hosts blocked", st->iso_blocked, st->iso_total);
         set_text(w.iso_line, buf);
         set_color(w.iso_line, C_TEXT, LV_PART_MAIN);
+        break;
+    case ISO_NA:
+        set_text(w.iso_big, "N/A");
+        set_color(w.iso_big, C_MUTED, LV_PART_MAIN);
+        set_text(w.iso_line, "Not on the home network");
+        set_color(w.iso_line, C_MUTED, LV_PART_MAIN);
         break;
     case ISO_FAIL:
         set_text(w.iso_big, "FAIL");

@@ -6,7 +6,9 @@
 #include <stdint.h>
 #include <time.h>
 
-typedef enum { ISO_NOT_RUN, ISO_PASS, ISO_FAIL } iso_state_t;
+// ISO_NA: connected to a network other than the build-time home SSID, whose
+// LAN the probe targets belong to.
+typedef enum { ISO_NOT_RUN, ISO_PASS, ISO_FAIL, ISO_NA } iso_state_t;
 
 typedef struct {
     bool wifi_up; // associated and has an IPv4 address
@@ -16,6 +18,7 @@ typedef struct {
     int8_t rssi;
     uint8_t channel;
     char phy[8];
+    char wifi_note[48]; // "Connecting to X", "No saved network", ... ("" when up)
 
     char c6_fw[16];
 
