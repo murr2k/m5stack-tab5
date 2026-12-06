@@ -87,7 +87,12 @@ static void poll_task(void *arg)
         for (int i = 0; i < n && shown < 3; i++) {
             microlink_peer_info_t pi;
             if (microlink_get_peer_info(s_ml, i, &pi) == ESP_OK) {
+                // Hostname only: MicroLink reports the MagicDNS name (host.tailnet.ts.net).
                 strlcpy(snap.ts_peers[shown].name, pi.hostname, sizeof(snap.ts_peers[shown].name));
+                char *dot = strchr(snap.ts_peers[shown].name, '.');
+                if (dot) {
+                    *dot = '\0';
+                }
                 snap.ts_peers[shown].online = pi.online;
                 snap.ts_peers[shown].direct = pi.direct_path;
                 shown++;
