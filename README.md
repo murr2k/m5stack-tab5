@@ -22,6 +22,10 @@ live status screen.
   reports pack voltage and current from the INA226.
 - **Status screen:** 1280x720 LVGL 9 dashboard with clock, Wi-Fi, battery,
   isolation test, system and tailnet tiles. Swipe left for the maze.
+- **Display pipeline:** LVGL draws 24-row strips; the PPA (2D DMA) rotates
+  each one into one of three DSI frame buffers while LVGL draws the next, and
+  the finished frame is flipped without a copy. No tearing; a full 1280x720
+  frame takes about 50 ms and tile swipes run at about 18 frames/s.
 - **Tilt maze:** roll a ball through a maze to the drain by tilting the device
   (BMI270 accelerometer). Every maze is generated (randomized depth-first
   search, so there is exactly one path) with the drain on the cell farthest
@@ -125,7 +129,8 @@ Things that cost time and are not in the vendor docs:
 - **Touch on the ST712x panels.** The BSP registers touch in LVGL event mode
   (read only when TP_INT fires). The ST7121 raises INT on press and release,
   not while a finger moves, so taps work and swipes never register. The
-  firmware switches the input device to polling (16 ms).
+  firmware replaces it: a task sleeps until the interrupt, then reads the
+  controller every 10 ms until the finger lifts, and LVGL reads its copy.
 - **IMU axes.** Flat and face up the BMI270 reads z = -1 g (+z points into
   the screen); in the landscape UI, screen-right is sensor +y and screen-down
   is sensor -x.
@@ -146,6 +151,19 @@ Things that cost time and are not in the vendor docs:
   full pack drops below about 8.0 V.
 - **Tailnet MTU is 1280.** Peers IP-fragment UDP payloads over 1252 bytes, so
   `CONFIG_LWIP_IP4_REASSEMBLY=y` is required; without it they are dropped.
+- **Panel reset before touch.** The ST7121 is a TDDI part: touch and display
+  share one controller, so LCD_RST must be released before the touch probe and
+  the BSP's board-version read; otherwise that read asserts and the board boot
+  loops.
+- **PPA scale-rotate hang.** Up to ESP-IDF v5.5.6 the PPA's 90-degree rotation
+  can stop without raising its done interrupt, and a blocking call then waits
+  forever. `firmware/components/esp_driver_ppa` overrides the driver; its
+  README lists the changes and when to drop it.
+- **ECC across ESP-IDF versions.** Images from v5.5.5 on power the ECC
+  accelerator's memory down after use, and the register survives the reset
+  after flashing. An older image flashed over one then fails every hardware
+  ECDSA verify (TLS: "ECP - The signature is not valid"); `main.c` restores
+  the register at boot when built with IDF < 5.5.5.
 - **Wi-Fi power save** is turned off (`WIFI_PS_NONE`). Modem sleep held
   inbound packets until the next beacon: tailnet median RTT went from 107 ms
   to 32 ms without it.
@@ -174,7 +192,12 @@ Things that cost time and are not in the vendor docs:
 | `firmware/main/rtc_rx8130.c` | RX8130CE RTC driver |
 | `firmware/main/power.c` | Charger enable, INA226 sampling |
 | `firmware/main/tailnet.c` | MicroLink start, status polling, UDP echo |
-| `firmware/main/ui.c` | LVGL status screen |
+| `firmware/main/ui.c` | Display and touch bring-up, LVGL status screen |
+| `firmware/main/disp_pipe.c` | LVGL display: PPA rotation into three frame buffers, flips, stale-area repair |
+| `firmware/main/touch.c` | ST712x touch: own task, woken by the touch interrupt |
+| `firmware/main/perf.c` | Optional per-second UI and CPU stats (`CONFIG_APP_PERF_TRACE`) |
+| `firmware/main/bench.c` | Optional scripted display benchmark (`CONFIG_APP_BENCH`) |
+| `firmware/components/esp_driver_ppa` | ESP-IDF PPA driver override (hang workaround, upstream race fixes) |
 | `firmware/main/ui_wifi.c` | Wi-Fi picker: scan list, password entry, on-screen keyboard |
 | `firmware/main/ui_devname.c` | Device name editor |
 | `firmware/main/ui_common.c` | Widget helpers shared by the overlays |

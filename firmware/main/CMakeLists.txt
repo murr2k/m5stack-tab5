@@ -1,5 +1,5 @@
 idf_component_register(SRCS "main.c" "wifi_sta.c" "lan_probe.c" "rtc_rx8130.c" "power.c"
-                            "status.c" "ui.c" "ui_wifi.c" "tailnet.c" "wifi_store.c" "devname.c" "ui_common.c" "ui_devname.c" "imu.c" "maze.c" "game_maze.c"
+                            "status.c" "ui.c" "ui_wifi.c" "tailnet.c" "wifi_store.c" "devname.c" "ui_common.c" "ui_devname.c" "imu.c" "maze.c" "game_maze.c" "perf.c" "touch.c" "disp_pipe.c" "bench.c"
                        INCLUDE_DIRS "."
                        EMBED_FILES "fonts/Montserrat-Medium.ttf")
 

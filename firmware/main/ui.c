@@ -5,6 +5,7 @@
 #include <time.h>
 
 #include "bsp/m5stack_tab5.h"
+#include "bsp/touch.h"
 #include "esp_app_desc.h"
 #include "esp_chip_info.h"
 #include "esp_heap_caps.h"
@@ -16,7 +17,12 @@
 #include "power.h"
 #include "status.h"
 #include "ui_priv.h"
+#include "bench.h"
 #include "game_maze.h"
+#include "disp_pipe.h"
+#include "esp_lvgl_port.h"
+#include "perf.h"
+#include "touch.h"
 #include "ui_devname.h"
 #include "ui_wifi.h"
 
@@ -213,8 +219,9 @@ static int clamp_pct(float x)
 
 static void build(lv_obj_t *scr, const lv_font_t *clock_font)
 {
-    lv_obj_set_style_bg_color(scr, lv_color_hex(C_BG), 0);
-    lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, 0);
+    // Transparent: the screen paints the background. An opaque tile adds a
+    // full-screen fill to every frame of a swipe, when no tile covers it.
+    lv_obj_set_style_bg_opa(scr, LV_OPA_TRANSP, 0);
     lv_obj_remove_flag(scr, LV_OBJ_FLAG_SCROLLABLE);
 
     // Header: device name (tap to rename) left, status chips right.
@@ -524,39 +531,68 @@ static void tick(lv_timer_t *t)
     refresh_tailnet(&st);
 }
 
+static void bench_lock(bool take)
+{
+    if (take) {
+        bsp_display_lock(0);
+    } else {
+        bsp_display_unlock();
+    }
+}
+
+// LVGL clock with 1 ms resolution. The port advances it in 5 ms steps from
+// an esp_timer, so the 16 ms refresh and input timers ran every 20 ms.
+static uint32_t tick_ms(void)
+{
+    return (uint32_t)(esp_timer_get_time() / 1000);
+}
+
 esp_err_t ui_start(void)
 {
     esp_chip_info_t chip;
     esp_chip_info(&chip);
     snprintf(s_chip_line, sizeof(s_chip_line), "ESP32-P4 v%d.%d", chip.revision / 100, chip.revision % 100);
 
-    // Same buffer setup as the factory firmware: full-frame double buffers in
-    // PSRAM, software rotation to landscape. Bigger LVGL stack for TinyTTF.
-    bsp_display_cfg_t cfg = {
-        .lvgl_port_cfg = ESP_LVGL_PORT_INIT_CONFIG(),
-        .buffer_size = BSP_LCD_H_RES * BSP_LCD_V_RES,
-        .double_buffer = true,
-        .flags = {.buff_dma = true, .buff_spiram = true, .sw_rotate = true},
+    // Panel bring-up as in bsp_display_start_with_config(), but with our own
+    // LVGL display (disp_pipe.c) instead of the port's, and our own touch
+    // input (touch.c). The ST7121 is a TDDI part: its touch controller only
+    // answers once LCD_RST is released (BSP_FEATURE_LCD). bsp_touch_new() then
+    // powers it, and its firmware version tells the panel variants apart.
+    ESP_ERROR_CHECK(bsp_feature_enable(BSP_FEATURE_LCD, true));
+    esp_lcd_touch_handle_t tp = NULL;
+    if (bsp_touch_new(NULL, &tp) != ESP_OK) {
+        ESP_LOGW(TAG, "touch controller init failed");
+    }
+    bsp_display_config_t dcfg = {
+        .dsi_bus = {.phy_clk_src = 0, .lane_bit_rate_mbps = BSP_LCD_MIPI_DSI_LANE_BITRATE_MBPS},
     };
-    cfg.lvgl_port_cfg.task_stack = 12 * 1024;
-    lv_display_t *disp = bsp_display_start_with_config(&cfg);
-    if (!disp) {
+    if (touch_fw_version() == 1) {
+        dcfg.dsi_bus.lane_bit_rate_mbps = 965; // ST7121 panel (BSP_LCD_ST712X_MIPI_DSI_LANE_BITRATE_MBPS)
+    }
+    esp_lcd_panel_handle_t panel = NULL;
+    esp_lcd_panel_io_handle_t io = NULL;
+    if (bsp_display_new(&dcfg, &panel, &io) != ESP_OK) {
         ESP_LOGE(TAG, "display start failed");
         return ESP_FAIL;
     }
+    esp_lcd_panel_disp_on_off(panel, true);
+    lvgl_port_cfg_t port_cfg = ESP_LVGL_PORT_INIT_CONFIG();
+    port_cfg.task_stack = 12 * 1024; // TinyTTF
+    ESP_ERROR_CHECK(lvgl_port_init(&port_cfg));
+    lv_display_t *disp = disp_pipe_create(panel);
 
     bsp_display_lock(0);
-    lv_display_set_rotation(disp, LV_DISPLAY_ROTATION_90);
+    lv_tick_set_cb(tick_ms);
     // 60 Hz refresh for the maze; idle frames cost nothing (no dirty areas).
     lv_timer_set_period(lv_display_get_refr_timer(disp), 16);
-    // The BSP puts touch in event mode (read only when TP_INT fires). The
-    // ST7121 raises INT on press and release but not while a finger moves,
-    // so LVGL saw taps but no drags: poll it instead.
-    lv_indev_t *touch = bsp_display_get_input_dev();
-    if (touch) {
-        lv_indev_set_mode(touch, LV_INDEV_MODE_TIMER);
-        lv_timer_set_period(lv_indev_get_read_timer(touch), 16);
+    // Interrupt-driven touch with its own reader task (touch.c). Older GT911
+    // panels (INT not wired) go through the port, which polls them.
+    lv_indev_t *touch = touch_start(disp);
+    if (!touch && tp) {
+        const lvgl_port_touch_cfg_t tcfg = {.disp = disp, .handle = tp};
+        touch = lvgl_port_add_touch(&tcfg);
     }
+    perf_start(disp, touch);
     lv_font_t *clock_font = lv_tiny_ttf_create_data(s_ttf_start, s_ttf_end - s_ttf_start, CLOCK_PX);
     if (!clock_font) {
         ESP_LOGW(TAG, "TinyTTF font failed, using Montserrat 48");
@@ -579,6 +615,7 @@ esp_err_t ui_start(void)
     lv_timer_create(tick, 1000, NULL);
     ESP_LOGI(TAG, "screen %dx%d", (int)lv_display_get_horizontal_resolution(disp),
              (int)lv_display_get_vertical_resolution(disp));
+    bench_start(disp, s_tv, bench_lock);
     bsp_display_unlock();
 
     bsp_display_brightness_set(60);

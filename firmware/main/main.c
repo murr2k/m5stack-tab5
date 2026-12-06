@@ -2,6 +2,7 @@
 // sync, RX8130 RTC, battery charging, a status screen (ui.c) and a tailnet
 // node (tailnet.c). Logs go to the USB-C console.
 
+#include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -12,6 +13,7 @@
 #include "esp_chip_info.h"
 #include "esp_heap_caps.h"
 #include "esp_hosted_api.h"
+#include "esp_idf_version.h"
 #include "esp_io_expander.h"
 #include "esp_log.h"
 #include "esp_mac.h"
@@ -20,6 +22,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "nvs_flash.h"
+#include "soc/hp_system_reg.h"
 
 #include "devname.h"
 #include "imu.h"
@@ -54,6 +57,24 @@ static const char *TAG = "app";
 
 static bool s_rtc_ok;
 static uint32_t s_iso_gen; // connection the isolation result belongs to
+
+// IDF v5.5.5 and later power the ECC accelerator's memory down after every
+// use (HP_SYSTEM_ECC_PD_CTRL_REG: MEM_PD set, FORCE_PU cleared), and the
+// register survives the USB-UART reset that follows flashing. Earlier IDF
+// never powers it up (ecc_ll_power_up() is empty), so this image, flashed
+// over a newer one without a power cycle, would run the ECC unpowered: every
+// hardware ECDSA verify fails (TLS "ECP - The signature is not valid").
+// Restore the power-on default before any crypto runs.
+static void ecc_mem_power_restore(void)
+{
+#if ESP_IDF_VERSION < ESP_IDF_VERSION_VAL(5, 5, 5)
+    uint32_t v = REG_READ(HP_SYSTEM_ECC_PD_CTRL_REG);
+    if (v != HP_SYSTEM_ECC_MEM_FORCE_PU) {
+        REG_WRITE(HP_SYSTEM_ECC_PD_CTRL_REG, HP_SYSTEM_ECC_MEM_FORCE_PU);
+        ESP_LOGW(TAG, "ECC memory power control was 0x%" PRIx32 " (left by a newer IDF image); restored", v);
+    }
+#endif
+}
 
 // struct tm (UTC) -> time_t without touching TZ (newlib has no timegm).
 static time_t tm_to_utc(const struct tm *t)
@@ -204,6 +225,7 @@ static void isolation_check(void)
 
 void app_main(void)
 {
+    ecc_mem_power_restore();
     esp_chip_info_t chip;
     esp_chip_info(&chip);
     ESP_LOGI(TAG, "Tab5: ESP32-P4 rev v%d.%d, %d cores", chip.revision / 100, chip.revision % 100,

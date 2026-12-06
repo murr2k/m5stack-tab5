@@ -77,6 +77,20 @@ maze timer run at 16 ms. IMU: Espressif `bmi270` driver (pulled in by the
 BSP, Apache-2.0, carries Bosch's config blob), read at 100 Hz by its own task
 only while the maze shows.
 
+Display pipeline (`disp_pipe.c`; async version verified 2026-12-06): LVGL
+renders in partial mode into two 1280x24 RGB565 strip buffers (internal RAM,
+PSRAM if under 100 KB would be left). Each strip goes to the PPA SRM unit
+(90 degree rotation, always non-blocking, completion callback) straight into
+one of three DPI frame buffers (`CONFIG_BSP_LCD_DPI_BUFFER_NUMS=3`) while
+LVGL draws the next. The last strip ends the frame, which is flipped without
+a copy (`draw_bitmap` with a pointer into the buffer). A buffer is reused two
+vsyncs after it was last shown; areas it missed are repaired with PPA
+angle-0 copies first. Measured: full frame about 50 ms, tile swipe about
+18 frames/s; small-update p95 about 45 ms, mostly that repair (the
+esp_lvgl_adapter variant gets 15 ms there). `CONFIG_APP_PERF_TRACE` logs
+per-second UI stats; `CONFIG_APP_BENCH` runs a scripted benchmark 20 s after
+boot (two passes, `BENCH` log lines). Both default off.
+
 Device name (`devname.c`, `ui_devname.c`): default `CONFIG_APP_DEVICE_NAME`
 = `M5STACK-TAB5`, saved in NVS namespace `device`; used as the DHCP hostname
 (`esp_netif_set_hostname` before DHCP starts; lwIP's default was `espressif`)
@@ -242,10 +256,30 @@ password and has direct LAN access.
   other network they are unreachable anyway and a PASS would mean nothing.
 - `espefuse summary` (4.12.dev1) crashes on P4 v1.x (`KeyError` on
   `WAFER_VERSION_MAJOR_HI`). Use `esptool get_security_info` instead.
-- Touch runs in `LV_INDEV_MODE_TIMER` at 16 ms (`ui_start`). **Why:** the BSP
-  sets event mode (read on TP_INT), and the ST7121 raises INT only on press
-  and release; in event mode LVGL saw taps but no drags (no swipes, no list
-  scrolling). Verified 2026-12-05.
+- `app_main` calls `ecc_mem_power_restore()` first (built only on IDF
+  < 5.5.5). **Why:** images from IDF v5.5.5 on power the ECC accelerator's
+  memory down after each use (`HP_SYSTEM_ECC_PD_CTRL_REG` = 0x4), and the
+  register survives the USB-UART reset that follows flashing. v5.5.3 never
+  powers it up, so after a newer image every hardware ECDSA verify failed
+  (DERP TLS "ECP - The signature is not valid"). Measured 2026-12-06: the
+  boot log read 0x4, and TLS passed once the register was restored.
+- Keep the `components/esp_driver_ppa` override across IDF upgrades until its
+  README's removal criteria are met. **Why:** no release up to v5.5.6 has the
+  SRM-hang fix or the transaction race fixes. The UI froze once (LVGL task
+  blocked, network alive) on v5.5.6 with upstream's conditional bypass
+  (e106b16b). That cause is not confirmed; the override bypasses
+  macro-block order on every transfer.
+- Touch on the ST712x panels comes from `touch.c`, not the BSP's LVGL input
+  device. A task sleeps on TP_INT (falling edge), reads the controller over
+  I2C, and keeps reading every 10 ms while a finger is down. LVGL's read
+  timer (10 ms) only copies the latest sample. **Why:** the ST7121 raises INT
+  only on press and release. In the BSP's event mode LVGL saw taps but no
+  drags (no swipes, no list scrolling; verified 2026-12-05), and this keeps
+  I2C out of the LVGL lock. GT911 panels fall back to `lvgl_port_add_touch`.
+- Bring-up order in `ui.c`: release LCD_RST (`bsp_feature_enable(
+  BSP_FEATURE_LCD, true)`) before `bsp_touch_new` and the board-version read.
+  **Why:** the ST7121 is a TDDI part; with the panel held in reset the touch
+  probe fails, and `bsp_get_board_version` asserts (boot loop, 2026-12-06).
 - Maze tilt mapping: screen-right = sensor +y, screen-down = sensor -x; flat
   face up reads z = -1 g. **Why:** measured and confirmed by play
   2026-12-05; the two signs must differ because both frames are

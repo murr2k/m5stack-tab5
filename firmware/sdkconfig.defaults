@@ -18,6 +18,10 @@ CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
 
 CONFIG_FREERTOS_HZ=1000
 
+# -O2. LVGL's fill, blend and memcpy loops are CPU and memory bound; -Og
+# keeps them unoptimised.
+CONFIG_COMPILER_OPTIMIZATION_PERF=y
+
 # Wi-Fi through the ESP32-C6 over SDIO (ESP-Hosted). Pins and timing copied
 # from M5Stack's factory sdkconfig.
 CONFIG_ESP_HOSTED_SDIO_HOST_INTERFACE=y
@@ -51,6 +55,11 @@ CONFIG_LV_USE_TINY_TTF=y
 # lv_malloc -> malloc, so big allocations (glyph caches) can land in PSRAM
 # instead of a fixed 64 KB internal pool.
 CONFIG_LV_USE_CLIB_MALLOC=y
+# Three DPI frame buffers for main/disp_pipe.c: the PPA rotates LVGL's strips
+# straight into a back buffer while the DSI DMA scans another (no tearing).
+# LVGL's own CPU rotate walks the source by columns and missed the cache on
+# nearly every pixel: 627 ms per full 1280x720 frame.
+CONFIG_BSP_LCD_DPI_BUFFER_NUMS=3
 
 # Tailnet (MicroLink 2.3.0). Settings from its tested basic_connect example;
 # only raises values. Home DERP region: MicroLink does no latency-based

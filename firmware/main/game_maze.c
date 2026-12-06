@@ -478,8 +478,7 @@ static lv_obj_t *hud_button(lv_obj_t *parent, const char *text, lv_event_cb_t cb
 
 void game_maze_create(lv_obj_t *parent)
 {
-    lv_obj_set_style_bg_color(parent, lv_color_hex(C_BG), 0);
-    lv_obj_set_style_bg_opa(parent, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_opa(parent, LV_OPA_TRANSP, 0); // the screen paints it
     lv_obj_remove_flag(parent, LV_OBJ_FLAG_SCROLLABLE);
 
     g.buf = lv_draw_buf_create(AREA_W, AREA_H, LV_COLOR_FORMAT_RGB565, LV_STRIDE_AUTO);

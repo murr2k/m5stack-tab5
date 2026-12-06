@@ -41,4 +41,26 @@ menu "Tab5 app"
     config APP_NTP_SERVER2
         string "NTP server 2"
         default "time.cloudflare.com"
+
+    config APP_PERF_TRACE
+        bool "Log UI performance (frames, touch reads, task CPU)"
+        default n
+        help
+            Diagnostics: per-second frame, render, flush and touch-read
+            timings, LVGL timer lateness, and per-task CPU use every 2 s
+            (enable FREERTOS_GENERATE_RUN_TIME_STATS and
+            FREERTOS_USE_TRACE_FACILITY for the CPU part).
+
+    config APP_BENCH
+        bool "Run the scripted display benchmark once after boot"
+        default n
+        help
+            Full-screen redraws, small updates and tile swipes driven by
+            code (main/bench.c), one "BENCH" log line per scenario. For
+            comparing display back ends; it swipes the UI by itself.
+
+    config APP_BENCH_DELAY_S
+        int "Seconds after boot before the benchmark runs"
+        depends on APP_BENCH
+        default 20
 endmenu
