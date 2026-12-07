@@ -179,6 +179,9 @@ termination.
 Pack -> Q5 reverse-polarity FET -> R39 5 mOhm shunt (INA226 0x41) ->
 SYS_BAT_2S -> SY8113 buck (EN = MPWR_EN) -> SYS_5VBUS. USB-C VBUS feeds
 SYS_5VBUS through the U34 ideal diode, so on USB the pack carries no load.
+MPWR_EN also enables U23 (LPW5209, SYS_5VBUS -> SYS_INT5V), which feeds the
+SoC's 3.3 V buck (U4 SY8089) and the EXT/USB 5 V switches, so power-off cuts
+the SoC on USB too (2026-12-06: a power-cycle on USB logged a brownout).
 IP2326 boost charger: input USB_5VIN (or PRE_5V) via Schottky, output
 SYS_BAT_2S. MP4560 is a buck from SYS_VIN (external DC in) to PRE_5V, not
 from the pack. INA226 current: positive = discharging (verified: +78 mA
@@ -189,7 +192,15 @@ on GPIO24/25 (USB-Serial-JTAG in ROM). USB-A goes to the high-speed OTG
 controller as a host port. U28, a PMS150G-U06 power controller (factory-
 programmed, 6-pin), reads the power button and drives MPWR_EN (main power),
 the green LED and BOOT_GPIO35. So download mode is a hardware strap at
-power-up: the P4 boots mask ROM and no flash code runs. The CH9102F USB-UART
+power-up: the P4 boots mask ROM and no flash code runs. Button: single press
+when off = on; **double** press = off; a single press while on power-cycles
+the unit (back on a few seconds later; seen 2026-12-06, easy to mistake for
+a wake bug). U28 also powers on when its PA6 (nINT_STAT_TRIG, shared with the
+green LED) is pulled low through E_TRG by: the RX8130 nIRQ (Q11/Q12, on
+VDD_STBY), PWROFF_PLUSE (expander 0x44 P4, via D12/Q3A), or 5 V appearing
+while the SoC is off (Q3/Q4/C129 latch: USB plug-in powers it on). The RTC's
+wake interrupts are off on this unit; `rtc_rx8130.c` logs them at boot and
+clears any it finds. The CH9102F USB-UART
 footprint (U32) is not fitted. No USB connection from the C6 was found.
 
 **C6 programming (verified in schematic):** J1 "C6_ISP" (6-pin) carries

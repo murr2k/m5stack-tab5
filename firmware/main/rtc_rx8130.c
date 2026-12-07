@@ -10,12 +10,21 @@ static const char *TAG = "rx8130";
 
 // Registers (RX8130CE application manual)
 #define REG_SEC          0x10 // 0x10..0x16: sec, min, hour, wday, mday, month, year
+#define REG_ALARM        0x17 // 0x17..0x19 alarm, 0x1A..0x1B timer counter
+#define REG_EXT          0x1C
 #define REG_FLAG         0x1D
 #define REG_CTRL0        0x1E
 #define REG_CTRL1        0x1F
 
+#define EXT_TE           (1 << 4) // fixed-cycle timer running
+#define FLAG_UF          (1 << 5) // update, timer and alarm events
+#define FLAG_TF          (1 << 4)
+#define FLAG_AF          (1 << 3)
 #define FLAG_VLF         (1 << 1) // oscillation stopped / supply lost: time invalid
 #define CTRL0_STOP       (1 << 6) // halts the counters while the time is written
+#define CTRL0_UIE        (1 << 5) // update, timer and alarm events drive nIRQ
+#define CTRL0_TIE        (1 << 4)
+#define CTRL0_AIE        (1 << 3)
 // Backup-supply bits written by M5Stack's factory firmware so the 70 mF
 // supercap charges and backs up the clock (INIEN, CHGEN).
 #define CTRL1_BACKUP     ((1 << 4) | (1 << 5))
@@ -59,6 +68,30 @@ esp_err_t rx8130_init(i2c_master_bus_handle_t bus)
     if ((ctrl1 & CTRL1_BACKUP) != CTRL1_BACKUP) {
         ESP_RETURN_ON_ERROR(wr8(REG_CTRL1, ctrl1 | CTRL1_BACKUP), TAG, "write CTRL1");
         ESP_LOGI(TAG, "backup supply enabled (CTRL1 0x%02X -> 0x%02X)", ctrl1, ctrl1 | CTRL1_BACKUP);
+    }
+
+    // nIRQ wakes the power controller (U28) through Q11/Q12 and E_TRG, on
+    // standby power. An interrupt left enabled (the factory test firmware's
+    // RTC wake, kept by the backup supply) turns the Tab5 back on a few
+    // seconds after every power-off. Nothing here uses them: switch them off.
+    uint8_t r[9]; // 0x17..0x1F
+    ESP_RETURN_ON_ERROR(rd(REG_ALARM, r, sizeof(r)), TAG, "read alarm..ctrl");
+    uint8_t ext = r[REG_EXT - REG_ALARM], flag = r[REG_FLAG - REG_ALARM];
+    uint8_t ctrl0 = r[REG_CTRL0 - REG_ALARM];
+    ESP_LOGI(TAG, "alarm %02X %02X %02X, timer %02X%02X, ext %02X, flag %02X, ctrl0 %02X, ctrl1 %02X",
+             r[0], r[1], r[2], r[4], r[3], ext, flag, ctrl0, r[8]);
+    const uint8_t irq_en = CTRL0_UIE | CTRL0_TIE | CTRL0_AIE;
+    const uint8_t events = FLAG_UF | FLAG_TF | FLAG_AF;
+    if ((ctrl0 & irq_en) || (ext & EXT_TE)) {
+        ESP_RETURN_ON_ERROR(wr8(REG_CTRL0, ctrl0 & ~irq_en), TAG, "write CTRL0");
+        ESP_RETURN_ON_ERROR(wr8(REG_EXT, ext & ~EXT_TE), TAG, "write EXT");
+        ESP_LOGW(TAG, "wake interrupts were on (%s%s%s%s), now off", (ctrl0 & CTRL0_UIE) ? " update" : "",
+                 (ctrl0 & CTRL0_TIE) ? " timer" : "", (ctrl0 & CTRL0_AIE) ? " alarm" : "",
+                 (ext & EXT_TE) ? " timer-running" : "");
+    }
+    if (flag & events) {
+        // Event flags clear by writing 0; writing 1 leaves a flag (VLF) as is.
+        ESP_RETURN_ON_ERROR(wr8(REG_FLAG, flag & ~events), TAG, "clear events");
     }
     return ESP_OK;
 }
