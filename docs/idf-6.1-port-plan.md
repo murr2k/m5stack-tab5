@@ -354,13 +354,16 @@ it: no cold boots, no on-screen Wi-Fi checks.
   `ECDSA peripheral not supported on this chip revision` four times per TLS
   handshake on rev v1.3, then the PSA core falls back to the built-in path
   (ECC accelerator). `sdkconfig.defaults` now turns
-  `MBEDTLS_HARDWARE_ECDSA_VERIFY` off.
+  `MBEDTLS_HARDWARE_ECDSA_VERIFY` off; verified on a clean rebuild: no
+  error lines, DERP TLS 1501 ms, UDP echo 90/90, no RPC timeouts.
 - **Risk 1 (PPA), `tests/ppa_stress`, 1000 copies per case:**
   - stock `<`: case 1 (90 degrees, 1280x6 RGB565, tail 1536 bits) stalls in
     10 of 10 runs, within 2 to 9 copies; the other 26 cases pass, ten other
     1536-bit tails included.
-  - `<=`: pending.
-  - always: pending.
+  - `<=`: case 1 passes 10 of 10 runs (10,000 copies); all 27 cases pass.
+  - always: not run separately; it bypasses every multi-unit transfer, a
+    superset of `<=` for these cases, and the firmware (which uses it) ran
+    the bench and maze play without a stall.
 
 Still to do: cold boots, the 1 h soak, the Wi-Fi screens (scan, switch,
 forget), iperf, and the upstream reports.
