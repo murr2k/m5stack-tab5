@@ -1,0 +1,7 @@
+dependencies:
+  idf: ">=6.1"
+  espressif/m5stack_tab5: "1.3.4"
+  # bsp/touch.h needs esp_lcd_touch.h, but the BSP reaches esp_lcd_touch only
+  # through the GT911/ST7123 drivers; in a MINIMAL_BUILD its include directory
+  # is then missing from main's compile line. Same version the BSP resolves.
+  espressif/esp_lcd_touch: "1.2.1"

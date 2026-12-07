@@ -12,7 +12,7 @@
 #include "bsp/m5stack_tab5.h"
 #include "esp_chip_info.h"
 #include "esp_heap_caps.h"
-#include "esp_hosted_api.h"
+#include "esp_hosted.h"
 #include "esp_idf_version.h"
 #include "esp_io_expander.h"
 #include "esp_log.h"

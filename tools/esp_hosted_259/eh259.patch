@@ -1,0 +1,18 @@
+--- a/host/mcu/eh_host_mcu_transport/src/eh_host_mcu_transport_init_event.c
++++ b/host/mcu/eh_host_mcu_transport/src/eh_host_mcu_transport_init_event.c
+@@ -417,6 +417,15 @@
+             ESP_LOGW(TAG, "SDIO RX staging buffers stay dynamic; a later alloc may fail");
+             target_size = 0;
+         }
++        /* esp-hosted-mcu#259: a co-processor older than 2.12.0 sends no
++         * SDIO_MODE TLV but may stream reads larger than one frame. Its mode
++         * is unknown, so keep the staging buffers dynamic (pre-3.1.0
++         * behaviour) instead of preallocating one-frame slots. */
++        if (!saw_sdio_mode_tlv &&
++            !eh_host_mcu_transport_sdio_sw_aggr_negotiated()) {
++            ESP_LOGW(TAG, "no SDIO_MODE TLV: SDIO RX staging buffers stay dynamic");
++            target_size = 0;
++        }
+         eh_host_bus_sdio_set_rx_staging_target(target_size);
+     }
+ #endif

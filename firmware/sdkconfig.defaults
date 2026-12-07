@@ -1,6 +1,6 @@
 CONFIG_IDF_TARGET="esp32p4"
 
-# This unit is ESP32-P4 rev v1.3. IDF 5.5.3 defaults to rev >= v3.01, whose
+# This unit is ESP32-P4 rev v1.3. IDF 5.5.3 and 6.1 default to rev >= v3.01, whose
 # bootloader refuses v1.x silicon; the two families are binary-incompatible.
 CONFIG_ESP32P4_SELECTS_REV_LESS_V3=y
 CONFIG_ESP32P4_REV_MIN_100=y
@@ -22,25 +22,14 @@ CONFIG_FREERTOS_HZ=1000
 # keeps them unoptimised.
 CONFIG_COMPILER_OPTIMIZATION_PERF=y
 
-# Wi-Fi through the ESP32-C6 over SDIO (ESP-Hosted). Pins and timing copied
-# from M5Stack's factory sdkconfig.
-CONFIG_ESP_HOSTED_SDIO_HOST_INTERFACE=y
-CONFIG_ESP_HOSTED_IDF_SLAVE_TARGET="esp32c6"
+# Wi-Fi through the ESP32-C6 over SDIO: esp_hosted 3.x host with its M5Stack
+# Tab5 preset (SDIO pins 8-13, C6 reset on GPIO15). IDF 6.1 has the Wi-Fi
+# remote layer built in. The C6 still runs its factory slave 1.4.1, which
+# streams; see components/esp_hosted (esp-hosted-mcu#259).
 CONFIG_SLAVE_IDF_TARGET_ESP32C6=y
-CONFIG_ESP_HOSTED_SDIO_4_BIT_BUS=y
-CONFIG_ESP_HOSTED_SDIO_CLOCK_FREQ_KHZ=40000
-CONFIG_ESP_HOSTED_SDIO_PIN_CMD=13
-CONFIG_ESP_HOSTED_SDIO_PIN_CLK=12
-CONFIG_ESP_HOSTED_SDIO_PIN_D0=11
-# esp_hosted 1.4.0: D1 is set through the PRIV symbol; ..._PIN_D1 is derived
-# and setting it here is silently ignored (leaves the P4 EV board default 15,
-# which collides with the C6 reset GPIO).
-CONFIG_ESP_HOSTED_SDIO_PRIV_PIN_D1_4BIT_BUS=10
-CONFIG_ESP_HOSTED_SDIO_PIN_D2=9
-CONFIG_ESP_HOSTED_SDIO_PIN_D3=8
-CONFIG_ESP_HOSTED_SDIO_GPIO_RESET_SLAVE=15
-CONFIG_ESP_HOSTED_SDIO_RESET_ACTIVE_LOW=y
-CONFIG_ESP_HOSTED_SDIO_OPTIMIZATION_RX_STREAMING_MODE=y
+CONFIG_ESP_HOSTED_HOST_TRANSPORT_BUS_SDIO=y
+CONFIG_ESP32P4_TAB5_C6_BOARD=y
+CONFIG_ESP_HOSTED_HOST_SDIO_RX_STREAMING_MODE=y
 
 # SNTP: up to three servers
 CONFIG_LWIP_SNTP_MAX_SERVERS=3
@@ -68,9 +57,11 @@ CONFIG_BSP_LCD_DPI_BUFFER_NUMS=3
 CONFIG_ML_DERP_REGION=10
 CONFIG_ML_NVS_MAX_PEERS=16
 CONFIG_MBEDTLS_CHACHA20_C=y
-CONFIG_MBEDTLS_POLY1305_C=y
 CONFIG_MBEDTLS_CHACHAPOLY_C=y
-CONFIG_MBEDTLS_HKDF_C=y
+# The ECDSA peripheral needs P4 rev >= v3. On rev v1.x IDF 6.1's PSA driver
+# logs an error per TLS signature check and falls back to the ECC-accelerated
+# software path anyway, so go there directly.
+# CONFIG_MBEDTLS_HARDWARE_ECDSA_VERIFY is not set
 CONFIG_LWIP_MAX_SOCKETS=16
 CONFIG_LWIP_SO_RCVBUF=y
 CONFIG_LWIP_TCPIP_RECVMBOX_SIZE=64
@@ -82,3 +73,10 @@ CONFIG_ESP_TASK_WDT_TIMEOUT_S=30
 # The tailnet MTU is 1280: a peer fragments UDP payloads above 1252 bytes,
 # and lwIP drops IPv4 fragments unless reassembly is on.
 CONFIG_LWIP_IP4_REASSEMBLY=y
+
+# microlink#48 / esp-idf#19263: on IDF 6.x esp_netif's lwIP status callback
+# reads every netif's `state` as an esp_netif_t, and wireguard-lwip keeps its
+# device there, so bringing the tunnel up panics. With PPP support compiled in
+# (not used), esp_netif keeps its pointer in netif client data instead and
+# skips foreign netifs. Remove once either upstream fix ships.
+CONFIG_LWIP_PPP_SUPPORT=y

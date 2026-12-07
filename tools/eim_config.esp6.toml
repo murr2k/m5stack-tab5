@@ -1,0 +1,33 @@
+# EIM config for the separate ESP-IDF v6.1.1 environment (see
+# docs/idf-6.1-port-plan.md, "Separate environment"). Every path is under
+# C:\esp6, so the install never writes C:\Espressif or C:\esp (v0.1.0's tools).
+# Derived from the config EIM saved for the v5.5.6 install; keys checked
+# against EIM 0.23.2 (espressif/idf-im-ui). Prerequisites are only checked,
+# never installed; no usage data; no shared component download.
+path = 'C:\esp6'
+idf_path = 'C:\esp6\v6.1.1\esp-idf'
+esp_idf_json_path = 'C:\esp6\tools'
+tool_download_folder_name = 'C:\esp6\dist'
+tool_install_folder_name = 'C:\esp6\tools'
+activation_script_path_override = 'C:\esp6\tools'
+config_file_save_path = 'C:\esp6\eim_config.saved.toml'
+target = ["esp32p4"]
+idf_versions = ["v6.1.1"]
+tools_json_file = "tools/tools.json"
+non_interactive = true
+wizard_all_questions = false
+mirror = "https://dl.espressif.com/github_assets"
+idf_mirror = "https://github.com"
+pypi_mirror = "https://pypi.org/simple"
+recurse_submodules = true
+install_all_prerequisites = false
+skip_prerequisites_check = false
+cleanup = false
+do_not_track = true
+skip_components_download = true
+create_bat_activation_script = false
+python_env_folder_name = "python"
+python_version_override = "python313"
+
+[idf_features_per_version]
+"v6.1.1" = ["core"]

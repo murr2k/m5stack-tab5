@@ -323,7 +323,9 @@ lv_display_t *disp_pipe_create(esp_lcd_panel_handle_t panel)
     const ppa_event_callbacks_t pcbs = {.on_trans_done = on_ppa_done};
     ESP_ERROR_CHECK(ppa_client_register_event_callbacks(s_srm, &pcbs));
     s_vsync_sem = xSemaphoreCreateBinary();
-    const esp_lcd_dpi_panel_event_callbacks_t cbs = {.on_refresh_done = on_vsync};
+    // on_frame_buf_complete fires where IDF 5.5's on_refresh_done did: when the
+    // DMA has read a whole frame buffer (the driver also treats it as vsync).
+    const esp_lcd_dpi_panel_event_callbacks_t cbs = {.on_frame_buf_complete = on_vsync};
     ESP_ERROR_CHECK(esp_lcd_dpi_panel_register_event_callbacks(panel, &cbs, NULL));
 
     // Strip buffers: internal RAM renders fastest; fall back to PSRAM (a strip

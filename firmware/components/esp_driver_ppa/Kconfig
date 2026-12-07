@@ -1,0 +1,19 @@
+menu "PPA driver override (project)"
+
+    choice PPA_OVERRIDE_DIG734
+        prompt "DIG-734 SRM macro-block bypass"
+        default PPA_OVERRIDE_DIG734_ALWAYS
+        help
+            Which SRM transactions bypass the macro-block order, the
+            workaround for the ESP32-P4 2D-DMA losing a small last batch
+            (DIG-734), which stalls a transaction for good. See README.md.
+
+        config PPA_OVERRIDE_DIG734_ALWAYS
+            bool "Every transaction (Espressif's temporary fix; v0.1.0)"
+        config PPA_OVERRIDE_DIG734_LE
+            bool "Tails up to and including the FIFO depth (esp-idf#19462 fix)"
+        config PPA_OVERRIDE_DIG734_STOCK
+            bool "Tails below the FIFO depth (v6.1.1 as released)"
+    endchoice
+
+endmenu
