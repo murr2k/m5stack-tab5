@@ -24,6 +24,7 @@
 #include "perf.h"
 #include "touch.h"
 #include "ui_devname.h"
+#include "ui_energy.h"
 #include "ui_wifi.h"
 
 static const char *TAG = "ui";
@@ -62,8 +63,9 @@ static struct {
 
 static char s_chip_line[48];
 
-// Swipe between the status tile and the maze tile.
-static lv_obj_t *s_tv, *s_tile_maze, *s_dots[2];
+// Swipe between the tiles: status, maze, power (the bench swipes 0 <-> 1).
+#define N_TILES 3
+static lv_obj_t *s_tv, *s_tile_maze, *s_tile_power, *s_dots[N_TILES];
 
 static lv_obj_t *label(lv_obj_t *parent, const lv_font_t *font, uint32_t color, const char *text)
 {
@@ -177,7 +179,7 @@ static void make_tappable(lv_obj_t *o, lv_event_cb_t cb)
 
 static void set_dots(int active)
 {
-    for (int i = 0; i < 2; i++) {
+    for (int i = 0; i < N_TILES; i++) {
         lv_obj_set_style_bg_color(s_dots[i], lv_color_hex(i == active ? C_TEXT : C_BORDER), 0);
         lv_obj_set_width(s_dots[i], i == active ? 26 : 10);
     }
@@ -192,7 +194,7 @@ static void build_dots(lv_obj_t *scr)
     lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
     lv_obj_set_style_pad_column(row, 10, 0);
     lv_obj_align(row, LV_ALIGN_BOTTOM_MID, 0, -6);
-    for (int i = 0; i < 2; i++) {
+    for (int i = 0; i < N_TILES; i++) {
         s_dots[i] = lv_obj_create(row);
         lv_obj_remove_style_all(s_dots[i]);
         lv_obj_remove_flag(s_dots[i], LV_OBJ_FLAG_CLICKABLE);
@@ -206,10 +208,13 @@ static void build_dots(lv_obj_t *scr)
 static void on_tile_changed(lv_event_t *e)
 {
     (void)e;
-    bool maze = lv_tileview_get_tile_active(s_tv) == s_tile_maze;
-    ESP_LOGI(TAG, "page: %s", maze ? "maze" : "status");
-    set_dots(maze ? 1 : 0);
-    game_maze_set_active(maze);
+    lv_obj_t *t = lv_tileview_get_tile_active(s_tv);
+    int page = t == s_tile_maze ? 1 : t == s_tile_power ? 2 : 0;
+    static const char *const names[N_TILES] = {"status", "maze", "power"};
+    ESP_LOGI(TAG, "page: %s", names[page]);
+    set_dots(page);
+    game_maze_set_active(page == 1);
+    ui_energy_set_active(page == 2);
 }
 
 static int clamp_pct(float x)
@@ -529,6 +534,7 @@ static void tick(lv_timer_t *t)
     refresh_isolation(&st);
     refresh_system(&st);
     refresh_tailnet(&st);
+    ui_energy_tick();
 }
 
 static void bench_lock(bool take)
@@ -606,9 +612,11 @@ esp_err_t ui_start(void)
     lv_obj_set_style_bg_opa(s_tv, LV_OPA_TRANSP, 0);
     lv_obj_set_scrollbar_mode(s_tv, LV_SCROLLBAR_MODE_OFF);
     lv_obj_t *tile_status = lv_tileview_add_tile(s_tv, 0, 0, LV_DIR_RIGHT);
-    s_tile_maze = lv_tileview_add_tile(s_tv, 1, 0, LV_DIR_LEFT);
+    s_tile_maze = lv_tileview_add_tile(s_tv, 1, 0, LV_DIR_HOR);
+    s_tile_power = lv_tileview_add_tile(s_tv, 2, 0, LV_DIR_LEFT);
     build(tile_status, clock_font ? clock_font : &lv_font_montserrat_48);
     game_maze_create(s_tile_maze);
+    ui_energy_create(s_tile_power, clock_font ? clock_font : &lv_font_montserrat_48);
     build_dots(scr);
     lv_obj_add_event_cb(s_tv, on_tile_changed, LV_EVENT_VALUE_CHANGED, NULL);
     tick(NULL);

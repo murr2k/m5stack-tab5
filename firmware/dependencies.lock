@@ -36,7 +36,7 @@ dependencies:
       require: private
       version: '>=5.0'
     source:
-      registry_url: https://components.espressif.com
+      registry_url: https://components.espressif.com/
       type: service
     version: 1.7.19~2
   espressif/cmake_utilities:
@@ -493,10 +493,11 @@ dependencies:
     version: 9.6.0~1
 direct_dependencies:
 - camm2325/microlink
+- espressif/cjson
 - espressif/esp_hosted
 - espressif/esp_lvgl_port
 - espressif/m5stack_tab5
 - idf
-manifest_hash: b56ca52f654cbef5b50dfec43cd56a1ad383ddfb4e7aa0ab08a084f0a73804fc
+manifest_hash: e3c1c9261dab799db1c538bc099e75eccc12609add7cbc1ae7575cc4b8315dd9
 target: esp32p4
 version: 3.0.0

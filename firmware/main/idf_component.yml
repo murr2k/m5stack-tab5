@@ -17,3 +17,5 @@ dependencies:
   # Tailscale-compatible client (MIT; bundles BSD-3 wireguard-lwip). Pinned:
   # it speaks Tailscale's control protocol, so upgrades deserve a look.
   camm2325/microlink: "2.3.0"
+  # JSON for the power tile (energy.c); MicroLink pulls in the same version.
+  espressif/cjson: "^1.7.19"
