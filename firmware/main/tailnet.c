@@ -6,13 +6,22 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "microlink.h"
+#include "nvs.h"
 #include "status.h"
 
 static const char *TAG = "tailnet";
 
+#define NVS_NS "tailnet"
+#define NVS_KEY "enabled"
+
 static microlink_t *s_ml;
 static microlink_udp_socket_t *s_echo;
 static volatile uint32_t s_echo_count;
+static TaskHandle_t s_poll;
+static volatile bool s_want = true; // the switch
+static volatile bool s_loaded;      // s_want read from NVS (or set by the UI)
+static volatile bool s_unavailable;
+static const char *s_name;
 
 static const char *state_name(microlink_state_t st)
 {
@@ -62,11 +71,126 @@ static void on_echo(microlink_udp_socket_t *sock, uint32_t src_ip, uint16_t src_
     }
 }
 
+static void load_setting(void)
+{
+    if (s_loaded) {
+        return;
+    }
+    nvs_handle_t h;
+    uint8_t v = 1;
+    if (nvs_open(NVS_NS, NVS_READONLY, &h) == ESP_OK) {
+        nvs_get_u8(h, NVS_KEY, &v);
+        nvs_close(h);
+    }
+    s_want = v != 0;
+    s_loaded = true;
+}
+
+void tailnet_set_enabled(bool on)
+{
+    s_loaded = true;
+    s_want = on;
+    nvs_handle_t h;
+    esp_err_t err = nvs_open(NVS_NS, NVS_READWRITE, &h);
+    if (err == ESP_OK) {
+        err = nvs_set_u8(h, NVS_KEY, on ? 1 : 0);
+        if (err == ESP_OK) {
+            err = nvs_commit(h);
+        }
+        nvs_close(h);
+    }
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "switch not saved: %s", esp_err_to_name(err));
+    }
+    ESP_LOGI(TAG, "switched %s", on ? "on" : "off");
+    if (s_poll) {
+        xTaskNotifyGive(s_poll);
+    }
+}
+
+bool tailnet_enabled(void)
+{
+    load_setting();
+    return s_want;
+}
+
+bool tailnet_available(void)
+{
+    return !s_unavailable;
+}
+
+// Status while MicroLink is not running: no address, no peers.
+static void publish_idle(const char *state)
+{
+    app_status_t *st = status_lock();
+    strlcpy(st->ts_state, state, sizeof(st->ts_state));
+    st->ts_connected = false;
+    st->ts_ip[0] = '\0';
+    st->ts_peer_count = 0;
+    memset(st->ts_peers, 0, sizeof(st->ts_peers));
+    st->ts_echo_count = s_echo_count;
+    status_unlock();
+}
+
+// Brings MicroLink in line with the switch. Returns whether it is running.
+// microlink_stop() can block up to CONFIG_ML_STOP_TIMEOUT_MS, so this runs
+// here and never in the LVGL task.
+static bool apply_switch(bool running)
+{
+    bool want = s_want;
+    if (want == running) {
+        return running;
+    }
+    if (!want) {
+        publish_idle("Stopping");
+        // The echo socket's PCB is bound to the WireGuard netif, which
+        // microlink_stop() frees.
+        if (s_echo) {
+            microlink_udp_close(s_echo);
+            s_echo = NULL;
+        }
+        esp_err_t err = microlink_stop(s_ml);
+        if (err != ESP_OK) {
+            ESP_LOGW(TAG, "stop: %s, retrying", esp_err_to_name(err));
+            return true;
+        }
+        publish_idle("Off");
+        ESP_LOGI(TAG, "off");
+        return false;
+    }
+    publish_idle("Starting");
+    esp_err_t err = microlink_start(s_ml);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "microlink_start: %s, retrying in 5 s", esp_err_to_name(err));
+        publish_idle("Start failed");
+        vTaskDelay(pdMS_TO_TICKS(5000));
+        return false;
+    }
+    ESP_LOGI(TAG, "starting as \"%s\"", s_name);
+    return true;
+}
+
 static void poll_task(void *arg)
 {
     (void)arg;
     microlink_state_t last = ML_STATE_IDLE;
+    bool running = false, logged_stack = false;
     for (;;) {
+        bool was = running;
+        running = apply_switch(running);
+        if (!running) {
+            if (!s_want) {
+                publish_idle("Off");
+            }
+            last = ML_STATE_IDLE;
+            ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(1000));
+            continue;
+        }
+        if (!was && !logged_stack) {
+            logged_stack = true;
+            ESP_LOGI(TAG, "poll task stack: %u bytes never used",
+                     (unsigned)uxTaskGetStackHighWaterMark(NULL));
+        }
         microlink_state_t ms = microlink_get_state(s_ml);
         bool connected = ms == ML_STATE_CONNECTED;
 
@@ -117,14 +241,16 @@ static void poll_task(void *arg)
             }
         }
         last = ms;
-        vTaskDelay(pdMS_TO_TICKS(1000));
+        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(1000));
     }
 }
 
 esp_err_t tailnet_start(const char *auth_key, const char *device_name)
 {
+    load_setting();
     if (!auth_key || !auth_key[0]) {
         ESP_LOGW(TAG, "no auth key configured (TS_AUTH_KEY in secrets.h); tailnet off");
+        s_unavailable = true;
         set_state_text("No auth key");
         return ESP_ERR_INVALID_STATE;
     }
@@ -135,18 +261,23 @@ esp_err_t tailnet_start(const char *auth_key, const char *device_name)
     s_ml = microlink_init(&cfg);
     if (!s_ml) {
         ESP_LOGE(TAG, "microlink_init failed");
+        s_unavailable = true;
         set_state_text("Init failed");
         return ESP_FAIL;
     }
     microlink_set_state_callback(s_ml, on_state, NULL);
-    esp_err_t err = microlink_start(s_ml);
-    if (err != ESP_OK) {
-        ESP_LOGE(TAG, "microlink_start: %s", esp_err_to_name(err));
+    s_name = device_name;
+    // The poll task starts MicroLink when the switch is on, and stops and
+    // restarts it as the switch changes.
+    set_state_text(s_want ? "Starting" : "Off");
+    if (xTaskCreate(poll_task, "tailnet_poll", 6144, NULL, 3, &s_poll) != pdPASS) {
+        ESP_LOGE(TAG, "poll task not started");
+        s_unavailable = true;
         set_state_text("Start failed");
-        return err;
+        return ESP_FAIL;
     }
-    set_state_text("Connecting");
-    xTaskCreate(poll_task, "tailnet_poll", 4096, NULL, 3, NULL);
-    ESP_LOGI(TAG, "starting as \"%s\"", device_name);
+    if (!s_want) {
+        ESP_LOGI(TAG, "switched off on screen; not joining");
+    }
     return ESP_OK;
 }

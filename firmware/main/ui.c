@@ -25,6 +25,8 @@
 #include "touch.h"
 #include "ui_devname.h"
 #include "ui_energy.h"
+#include "ui_tailnet.h"
+#include "tailnet.h"
 #include "ui_wifi.h"
 
 static const char *TAG = "ui";
@@ -166,6 +168,12 @@ static void on_rename(lv_event_t *e)
 {
     (void)e;
     ui_devname_open();
+}
+
+static void on_tailnet_card(lv_event_t *e)
+{
+    (void)e;
+    ui_tailnet_open();
 }
 
 // Makes o tappable with a pressed look, children not tappable.
@@ -330,6 +338,7 @@ static void build(lv_obj_t *scr, const lv_font_t *clock_font)
     w.ts_peers = label(c, &lv_font_montserrat_20, C_MUTED, "");
     lv_obj_set_style_text_line_space(w.ts_peers, 6, 0);
     w.ts_echo = label(c, &lv_font_montserrat_20, C_MUTED, "");
+    make_tappable(c, on_tailnet_card);
 }
 
 static void refresh_time(const app_status_t *st)
@@ -513,6 +522,8 @@ static void refresh_tailnet(const app_status_t *st)
     }
     if (st->ts_connected && !buf[0]) {
         snprintf(buf, sizeof(buf), "No peers visible");
+    } else if (!st->ts_connected && !tailnet_enabled()) {
+        snprintf(buf, sizeof(buf), "Switched off.\nTap to turn on.");
     }
     set_text(w.ts_peers, buf);
     if (st->ts_connected) {
