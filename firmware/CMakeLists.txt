@@ -14,6 +14,22 @@ endif()
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 project(tab5_tailnet)
 
+# Re-stamp the app description (version, build date and time) on every build.
+# IDF compiles them into esp_app_desc.c, which otherwise is rebuilt only when
+# CMake reconfigures (after a commit), so uncommitted builds all showed the
+# same version and build time in the firmware picker. A custom target always
+# runs; touching the stamp makes that one object stale.
+set(app_desc_stamp ${CMAKE_BINARY_DIR}/app_desc.stamp)
+add_custom_target(app_desc_stamp
+    COMMAND ${CMAKE_COMMAND} -E touch ${app_desc_stamp}
+    BYPRODUCTS ${app_desc_stamp}
+    VERBATIM)
+idf_component_get_property(desc_lib esp_app_format COMPONENT_LIB)
+idf_component_get_property(desc_dir esp_app_format COMPONENT_DIR)
+set_source_files_properties(${desc_dir}/esp_app_desc.c TARGET_DIRECTORY ${desc_lib}
+    PROPERTIES OBJECT_DEPENDS ${app_desc_stamp})
+add_dependencies(${desc_lib} app_desc_stamp)
+
 # MicroLink truncates hostnames on purpose (strncpy with an explicit NUL or a
 # zeroed struct). GCC flags that as stringop-truncation only with optimisation
 # (-O2), and IDF turns the warning into an error.
