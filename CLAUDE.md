@@ -255,14 +255,28 @@ wake interrupts are off on this unit; `rtc_rx8130.c` logs them at boot and
 clears any it finds. The CH9102F USB-UART
 footprint (U32) is not fitted. No USB connection from the C6 was found.
 
-**C6 programming (verified in schematic):** J1 "C6_ISP" (6-pin) carries
-WLAN_3.3V, GND, RF_C6_TXD, RF_C6_RXD, RF_C6_RST (EN) and RF_C6_IO9 (boot
-strap, 10K pull-up). The C6's IO9 is not wired to the P4, so the P4 cannot put
+**C6 programming (verified in schematic):** J1 "C6_ISP", six plated holes
+beside the C6 module, reached with the rear cover off (location from
+M5Stack's C6 Wi-Fi restore guide photo). Pins: 1 WLAN_3.3V (switched C6 rail,
+leave unconnected), 2 C6 TXD0, 3 C6 RXD0, 4 C6 EN (10K pull-up, 1K from P4
+GPIO15, 1 uF), 5 C6 IO9 (boot strap, 10K pull-up), 6 GND; 3.3 V logic. The
+C6's IO9 is not wired to the P4, so the P4 cannot put
 the C6 into ROM download mode; the only paths are J1 with a 3.3 V USB-UART
 adapter (ROM, no C6 firmware involved) or ESP-Hosted OTA through the running
 C6 firmware. M5Stack's `flash.sh` is a plain `esptool write_flash 0x0`, so
 J1 is how they program it. The C6 does the WPA handshake: it holds the Wi-Fi
-password and has direct LAN access.
+password (persisted in its own NVS, `wifi:config NVS flash: enabled`) and has
+direct LAN access.
+
+**C6 console (verified 2026-12-06):** J1 pin 2 to a 3.3 V USB-UART RX, GND to
+pin 6, 115200 baud; a Waveshare CH347 adapter enumerates as two ports, UART B
+carries it. The slave logs RPC traffic, 5 s stats, and SSID/BSSID/MAC on
+connect (scrub before posting). Boot banner: C6 rev v0.2, 4 MB flash,
+`network_adapter` 96bea3a built 2025-04-17 with IDF v5.5-dev, ESP-Hosted-MCU
+slave 1.4.1, SDIO streaming mode (`SDIO_SLAVE_SEND_STREAM`, RxQ 20), BLE
+over SDIO. Partitions: nvs 0x9000 16K, otadata 0xd000 8K, phy_init 0xf000
+4K, ota_0 0x10000 1.5M (running), ota_1 0x190000 1.5M. A P4 reboot restarts
+the C6 twice (two POWERON boots about 2.4 s apart).
 
 ## Invariants & "do not regress"
 
@@ -426,6 +440,7 @@ password and has direct LAN access.
 - Camera part: product page says SC2356, LCD Wizard preset says SC202CS.
   Check the sensor ID at runtime.
 - C6 firmware: runs ESP-Hosted slave 1.4.1 (reported at runtime 2026-12-05,
-  unchanged by the LCD Wizard flash); current esp_hosted hosts (2.x) need it
-  updated. Prefer our own build of Espressif's slave firmware, pushed from
+  unchanged by the LCD Wizard flash; boot banner above); current esp_hosted
+  hosts (2.x) need it updated, and 3.1.0 needs the esp-hosted-mcu#259 fix
+  for its streaming mode. Prefer our own build of Espressif's slave firmware, pushed from
   the P4 over SDIO, over third-party prebuilt updaters.
