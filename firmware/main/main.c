@@ -25,10 +25,13 @@
 #include "soc/hp_system_reg.h"
 
 #include "devname.h"
+#include "fwupdate.h"
 #include "imu.h"
 #include "lan_probe.h"
 #include "power.h"
+#include "powerlog.h"
 #include "rtc_rx8130.h"
+#include "sdcard.h"
 #include "status.h"
 #include "tailnet.h"
 #include "ui.h"
@@ -251,12 +254,21 @@ void app_main(void)
     wifi_store_load();
 
     // Screen up before Wi-Fi so the connect phase is visible. Not fatal.
-    if (ui_start() != ESP_OK) {
+    // A new image from the SD picker confirms itself only with the screen up,
+    // since the picker is how a bad image gets replaced without USB.
+    bool ui_ok = ui_start() == ESP_OK;
+    if (!ui_ok) {
         ESP_LOGE(TAG, "status screen failed; continuing headless");
     }
+    fw_confirm_later(ui_ok ? 30000 : 0);
     if (imu_init() != ESP_OK) {
         ESP_LOGW(TAG, "IMU unavailable; the maze game will not respond to tilt");
     }
+    // Slot 0 of the SDMMC controller esp_hosted already created for the C6
+    // (slot 1); IDF 6.1 hands the existing controller back. No card is not
+    // an error.
+    sdcard_mount();
+    powerlog_start();
     ESP_ERROR_CHECK(wifi_sta_start());
     log_c6_version();
 

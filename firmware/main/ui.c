@@ -26,7 +26,9 @@
 #include "ui_devname.h"
 #include "ui_energy.h"
 #include "ui_tailnet.h"
+#include "ui_firmware.h"
 #include "tailnet.h"
+#include "sdcard.h"
 #include "ui_wifi.h"
 
 static const char *TAG = "ui";
@@ -59,7 +61,7 @@ static struct {
     lv_obj_t *wifi_ip, *wifi_line, *wifi_bar, *wifi_rssi, *wifi_gw;
     lv_obj_t *batt_v, *batt_bar, *batt_state, *batt_note;
     lv_obj_t *iso_big, *iso_line;
-    lv_obj_t *sys_up, *sys_heap, *sys_chip;
+    lv_obj_t *sys_up, *sys_heap, *sys_chip, *sys_sd;
     lv_obj_t *ts_big, *ts_ip, *ts_peers, *ts_echo;
 } w;
 
@@ -174,6 +176,12 @@ static void on_tailnet_card(lv_event_t *e)
 {
     (void)e;
     ui_tailnet_open();
+}
+
+static void on_system_card(lv_event_t *e)
+{
+    (void)e;
+    ui_firmware_open();
 }
 
 // Makes o tappable with a pressed look, children not tappable.
@@ -322,14 +330,15 @@ static void build(lv_obj_t *scr, const lv_font_t *clock_font)
     lv_obj_set_width(iso_note, CARD_W - 44);
 
     x += CARD_W + GAP;
-    c = card(scr, x, ROW_Y, CARD_W, ROW_H, "SYSTEM  |  RENAME");
+    c = card(scr, x, ROW_Y, CARD_W, ROW_H, "SYSTEM  |  FIRMWARE");
     w.sys_up = label(c, &lv_font_montserrat_36, C_TEXT, "");
     w.sys_heap = label(c, &lv_font_montserrat_20, C_MUTED, "");
     w.sys_chip = label(c, &lv_font_montserrat_20, C_MUTED, "");
+    w.sys_sd = label(c, &lv_font_montserrat_20, C_MUTED, "");
     char idf[48];
     snprintf(idf, sizeof(idf), "IDF %s", esp_app_get_description()->idf_ver);
     label(c, &lv_font_montserrat_20, C_MUTED, idf);
-    make_tappable(c, on_rename);
+    make_tappable(c, on_system_card);
 
     x += CARD_W + GAP;
     c = card(scr, x, ROW_Y, CARD_W, ROW_H, "TAILNET");
@@ -496,6 +505,20 @@ static void refresh_system(const app_status_t *st)
     set_text(w.sys_heap, buf);
     snprintf(buf, sizeof(buf), "%s  |  C6 %s", s_chip_line, st->c6_fw[0] ? st->c6_fw : "?");
     set_text(w.sys_chip, buf);
+
+    sdcard_info_t sd;
+    sdcard_get(&sd);
+    uint32_t col = C_MUTED;
+    if (!sd.mounted) {
+        snprintf(buf, sizeof(buf), "No SD card");
+    } else if (sd.error) {
+        snprintf(buf, sizeof(buf), "SD card error (removed?)");
+        col = C_AMBER;
+    } else {
+        snprintf(buf, sizeof(buf), "SD card %.1f GB free", sd.free / 1e9);
+    }
+    set_text(w.sys_sd, buf);
+    set_color(w.sys_sd, col, LV_PART_MAIN);
 }
 
 static void refresh_tailnet(const app_status_t *st)

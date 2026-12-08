@@ -1,4 +1,10 @@
-# Name,   Type, SubType, Offset,  Size
-nvs,      data, nvs,     0x9000,  0x6000
-phy_init, data, phy,     0xf000,  0x1000
-factory,  app,  factory, 0x10000, 8M
+# Name,   Type, SubType, Offset,   Size
+# nvs and phy_init keep their v0.1.0 places, so saved Wi-Fi networks and the
+# tailnet node keys survive the change to two app slots. Slot A = ota_0,
+# B = ota_1; the SD firmware picker (main/fwupdate.c) writes the one not
+# running. Apps must start on a 64 KB boundary, hence the gap after otadata.
+nvs,      data, nvs,     0x9000,   0x6000
+phy_init, data, phy,     0xf000,   0x1000
+otadata,  data, ota,     0x10000,  0x2000
+ota_0,    app,  ota_0,   0x20000,  7M
+ota_1,    app,  ota_1,   0x720000, 7M

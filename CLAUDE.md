@@ -94,8 +94,30 @@ boot (two passes, `BENCH` log lines). Both default off.
 Device name (`devname.c`, `ui_devname.c`): default `CONFIG_APP_DEVICE_NAME`
 = `M5STACK-TAB5`, saved in NVS namespace `device`; used as the DHCP hostname
 (`esp_netif_set_hostname` before DHCP starts; lwIP's default was `espressif`)
-and the MicroLink device name. Edited by tapping the header or the System
-tile; saving restarts, since both consumers read it once at boot.
+and the MicroLink device name. Edited by tapping the header; saving
+restarts, since both consumers read it once at boot.
+
+SD card (`sdcard.c`, `powerlog.c`): SDMMC slot 0, 4-bit, on-chip LDO 4. The
+C6 link is slot 1 of the same controller; IDF 6.1 hands the controller
+esp_hosted created back to the BSP mount, so mounting resets nothing (Wi-Fi
+joined normally after it, 2026-12-06). No card-detect pin: mounted at boot
+and by the firmware picker's Rescan, whose CMD13 probe notices a swapped
+card. FAT32 only (FatFs exFAT is off). File users hold `sdcard_lock()`. The
+battery log appends `time,uptime_s,volts,milliamps,chg_stat` every 10 s to
+`/sdcard/power/YYYY-MM-DD.csv`, opening and closing the file per row.
+
+Firmware picker (`fwupdate.c`, `ui_firmware.c`): tap the System tile.
+Lists `.bin` app images in the card's root and `/firmware`, checked for chip,
+chip revision, size and project name (`tab5_tailnet` only), writes the chosen
+one to the slot not running (A = ota_0 at 0x20000, B = ota_1 at 0x720000,
+7 MB each) and restarts into it; it can also restart into the other slot as
+it is. Bootloader rollback is on: a new image is on trial until it confirms
+itself 30 s after its screen is up (`fw_confirm_later`). One that crashes
+first, or cannot confirm (anything built before the picker, such as v0.1.0),
+runs until the next reset; then the last confirmed image boots. Over USB use
+`idf.py flash`, not `app-flash`: app-flash writes slot A only, so after a
+picker install the bootloader would go on booting slot B. `flash` rewrites
+otadata too, which selects slot A.
 
 Tailnet (MicroLink 2.3.0, `tailnet.c`): joins under the device name
 (Tailscale lowercases it; the node was named `tab5` before 2026-12-05), tag `tag:tab5`
@@ -254,6 +276,15 @@ password and has direct LAN access.
   **Why:** in esp_hosted 1.4.0 `..._SDIO_PIN_D1` is derived and silently
   ignored in sdkconfig.defaults; D1 then defaults to 15, the C6 reset GPIO,
   and the SDIO card init times out (abort, reboot loop).
+- `partitions.csv`: nvs stays at 0x9000 (24K) and phy_init at 0xf000.
+  **Why:** NVS holds the saved Wi-Fi networks and MicroLink's node keys; a
+  table that moves it loses both (the Tab5 boots with no network and joins
+  the tailnet as a new node). The two-slot table kept them in place.
+- The SD card and the C6 share the SDMMC controller: never call
+  `sdmmc_host_deinit()` (it removes both slots); unmount with
+  `bsp_sdcard_unmount()`, which removes slot 0 only (`SDMMC_HOST_FLAG_DEINIT_ARG`).
+  **Why:** a full host deinit takes the C6's slot, and with it Wi-Fi, down
+  too.
 - `CONFIG_LWIP_IP4_REASSEMBLY=y`. **Why:** the tailnet MTU is 1280, so a peer
   IP-fragments UDP payloads above 1252 bytes; with reassembly off (the IDF
   default) lwIP drops them silently (measured: 1252 OK, 1253 lost).
@@ -327,6 +358,10 @@ password and has direct LAN access.
   or after the key expires; if it does, revoke the key after joining.
 - Charging: the CC phase was verified 2026-12-07 (about -1 A from 6.1 V).
   Termination and the CHG_STAT level when full (expected Z) are not yet
+  observed.
+- Firmware picker: the list view was checked on the device 2026-12-07.
+  Install, the 30 s confirm, restart into the other slot, the v0.1.0
+  one-boot rollback and a card swap are not yet tested.
 - PI4IO #2 (0x44) read from the schematic 2026-12-05. #1 (0x43) P1 SPK_EN and
   P2 EXT5V_EN come from factory code, not yet checked on the schematic.
 - Camera part: product page says SC2356, LCD Wizard preset says SC202CS.
