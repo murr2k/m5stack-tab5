@@ -228,14 +228,24 @@ password and has direct LAN access.
   idf-component-manager 2.4.7 evaluating esp_hosted 3.1.0's manifest; remove
   them when moving to esp_hosted 3.x.
 - `power_init()` enables charging at boot in the factory order: 0x44 P5 low,
-  50 ms, P7 high. **Why:** undriven, R59 holds IP2326 EN low (no charging)
-  and the BSP driver leaves both pins floating. P5 is not a quick-charge
-  switch: it changes the fake NTC divider (no thermistor on the pack); low =
-  49.9k = normal band, full rate; high/floating = 24.95k = "hot", half rate.
-  The charger's QC pins (DP/DM) are unconnected.
-- 0 mA on USB at >= 8.0 V is normal: after a completed charge the IP2326
-  restarts only below 8.0 V (secondhand: done.land summary; the official
-  datasheet was not readable). Re-plugging USB at 8.09 V did not start a charge.
+  50 ms, P7 high. **Why:** undriven, R59 holds IP2326 EN low (no charging).
+  P5 is not a quick-charge switch: it changes the fake NTC divider (no
+  thermistor on the pack); low = 49.9k = normal band, full rate;
+  high/floating = 24.95k = "hot", half rate. The charger's QC pins (DP/DM)
+  are unconnected.
+- Every expander output we drive needs `esp_io_expander_set_output_mode(...,
+  IO_EXPANDER_OUTPUT_MODE_PUSH_PULL)` after `set_dir`/`set_level`. **Why:**
+  esp_io_expander_pi4ioe5v6408 (1.0.1) resets the chip to all outputs high-Z
+  with pull-downs. Without it CHG_EN never left low and the Tab5 never
+  charged, on every build up to 2026-12-07 (v0.1.0 included). Once the mode
+  was set, a pack that had cut out in protection (1.08 V at the node) charged
+  at -988 mA. `power_init` logs the 0x44 registers it reads back.
+- IP2326 (vendor datasheet V1.6): 50 mA below 3.7 V, 100 mA to 6 V, then
+  1.0 A (R64 91K) to 8.4 V CV; it stops 30 s after the CV current falls under
+  200 mA and, with USB still present, restarts only below 8.0 V. VIN (after
+  the D17 Schottky) is held at 4.25 V (R60 1K) by cutting the charge current,
+  so a weak USB port charges slowly. Timeout 24 h (TIME_SET open). CHG_STAT
+  is BAT_STAT and LED tied together: L while charging.
 - Only flash images we built ourselves. The factory and LCD Wizard images
   were erased 2026-12-05 (`erase-flash`); if a third-party image is ever put
   back, return to connecting only in download mode (power off, lock the PC,
@@ -315,8 +325,8 @@ password and has direct LAN access.
 - Tailnet re-registration: MicroLink sends the auth key on every boot. Not yet
   tested whether the Tab5 rejoins with the key removed (stored node key only)
   or after the key expires; if it does, revoke the key after joining.
-- Charging not yet observed: confirm negative INA226 current on USB once the
-  pack is below 8.0 V (it was 8.09 V on 2026-12-05).
+- Charging: the CC phase was verified 2026-12-07 (about -1 A from 6.1 V).
+  Termination and the CHG_STAT level when full (expected Z) are not yet
 - PI4IO #2 (0x44) read from the schematic 2026-12-05. #1 (0x43) P1 SPK_EN and
   P2 EXT5V_EN come from factory code, not yet checked on the schematic.
 - Camera part: product page says SC2356, LCD Wizard preset says SC202CS.

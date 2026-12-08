@@ -102,11 +102,14 @@ static void board_init(void)
 {
     ESP_ERROR_CHECK(bsp_i2c_init());
 
-    // Internal antenna: nothing is connected to the MMCX ports.
+    // Internal antenna: nothing is connected to the MMCX ports. The expander
+    // driver resets every pin to high-Z: an output drives only once its mode
+    // is set to push-pull (see power_init).
     esp_io_expander_handle_t io43 = bsp_io_expander_init();
     ESP_ERROR_CHECK(io43 ? ESP_OK : ESP_FAIL);
     ESP_ERROR_CHECK(esp_io_expander_set_dir(io43, ANTENNA_SEL_PIN, IO_EXPANDER_OUTPUT));
     ESP_ERROR_CHECK(esp_io_expander_set_level(io43, ANTENNA_SEL_PIN, 0));
+    ESP_ERROR_CHECK(esp_io_expander_set_output_mode(io43, ANTENNA_SEL_PIN, IO_EXPANDER_OUTPUT_MODE_PUSH_PULL));
 
     // Battery charging: the IP2326 only charges once CHG_EN is driven high.
     // Not fatal: a failure here must not stop the rest of the boot.

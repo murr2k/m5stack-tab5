@@ -17,16 +17,23 @@ static const char *TAG = "power";
 // and charges SYS_BAT_2S, and the INA226 shunt R39 (5 mOhm) sits between the
 // pack (SYS_BAT_PRE) and SYS_BAT_2S, so it sees charge and discharge current.
 
-// Expander 0x44 (schematic U7). The BSP driver resets it to all-inputs with
-// pulls disabled, so both pins float until driven here.
+// Expander 0x44 (schematic U7). The driver (esp_io_expander_pi4ioe5v6408
+// 1.0.1) resets it to direction 0xFF with every output high-Z and pulled down;
+// a pin drives only after esp_io_expander_set_output_mode(PUSH_PULL). Until
+// 2026-12-07 this code set only direction and level, so CHG_EN stayed low
+// (R59 and the pull-down) and the IP2326 never charged, on any build.
 //  P5 nCHG_QC_EN: gate of Q1, which switches R68 across R66 on the IP2326 NTC
 //     pin (20 uA source). Low = 49.9k = 1.0 V = "normal" band, full rate;
 //     high/floating (R69 pull-up) = 24.95k = 0.5 V = "hot", half rate. There
 //     is no thermistor. The factory firmware drives it low at boot.
 //  P6 CHG_STAT: IP2326 LED pin through R37 5.1k (input).
 //  P7 CHG_EN: IP2326 EN, 10k pull-down (R59). High = charging allowed.
-// The IP2326 restarts charging only below 8.0 V once a charge has completed
-// (secondhand: done.land summary of the Injoinic datasheet).
+// IP2326 (datasheet V1.6; R60 1K, R64 91K, TIME_SET and VSET open): 2S,
+// 50 mA below 3.7 V, 100 mA to 6 V, then 1.0 A to 8.4 V CV; stops 30 s after
+// the CV current falls under 200 mA, and with input still present restarts
+// only below 8.0 V. Input loop holds VIN (after D17) at 4.25 V by cutting the
+// charge current; 24 h timeout. BAT_STAT (low in trickle) and LED (on while
+// charging, 0.83 Hz on a fault) are tied together into CHG_STAT.
 #define PIN_nCHG_QC_EN IO_EXPANDER_PIN_NUM_5
 #define PIN_CHG_EN IO_EXPANDER_PIN_NUM_7
 #define CHG_STAT_BIT (1u << 6)
@@ -34,6 +41,9 @@ static const char *TAG = "power";
 // Raw access to expander 0x44 registers the esp_io_expander API does not
 // cover (pull config). The driver only writes these at init, so no clash.
 #define IO44_ADDR 0x44
+#define PI4IO_REG_DIR 0x03 // 1 = output
+#define PI4IO_REG_OUT 0x05
+#define PI4IO_REG_HIGHZ 0x07 // 1 = output high-Z
 #define PI4IO_REG_PULL_EN 0x0B
 #define PI4IO_REG_PULL_SEL 0x0D
 #define PI4IO_REG_INPUT 0x0F
@@ -181,7 +191,7 @@ void power_log(void)
     } else { // sampler not started yet (power_init)
         ESP_LOGI(TAG, "battery %.3f V, %+.0f mA %s, CHG_STAT %c", v, a * 1e3f, state, stat);
     }
-    if (v > 1.0f && v < 6.4f) {
+    if (v > 1.0f && v < 6.4f && a > -0.02f) { // not while charging
         ESP_LOGW(TAG, "battery below 6.4 V; pack protection trips at 6.0 V");
     }
 }
@@ -240,13 +250,30 @@ esp_err_t power_init(i2c_master_bus_handle_t bus)
 
     esp_io_expander_handle_t io44 = bsp_io_expander1_init();
     ESP_RETURN_ON_FALSE(io44, ESP_FAIL, TAG, "expander 0x44");
-    // Same order and delay as the factory HalEsp32::init().
+    // Same order and delay as the factory HalEsp32::init(). Level first, then
+    // out of high-Z, so each pin starts driving at its final level.
     ESP_RETURN_ON_ERROR(esp_io_expander_set_dir(io44, PIN_nCHG_QC_EN, IO_EXPANDER_OUTPUT), TAG, "QC dir");
     ESP_RETURN_ON_ERROR(esp_io_expander_set_level(io44, PIN_nCHG_QC_EN, 0), TAG, "QC level");
+    ESP_RETURN_ON_ERROR(esp_io_expander_set_output_mode(io44, PIN_nCHG_QC_EN, IO_EXPANDER_OUTPUT_MODE_PUSH_PULL), TAG,
+                        "QC mode");
     vTaskDelay(pdMS_TO_TICKS(50));
     ESP_RETURN_ON_ERROR(esp_io_expander_set_dir(io44, PIN_CHG_EN, IO_EXPANDER_OUTPUT), TAG, "CHG dir");
     ESP_RETURN_ON_ERROR(esp_io_expander_set_level(io44, PIN_CHG_EN, 1), TAG, "CHG level");
-    ESP_LOGI(TAG, "charger enabled (CHG_EN high, nCHG_QC_EN low)");
+    ESP_RETURN_ON_ERROR(esp_io_expander_set_output_mode(io44, PIN_CHG_EN, IO_EXPANDER_OUTPUT_MODE_PUSH_PULL), TAG,
+                        "CHG mode");
+
+    // Read back what the chip holds, not the driver's cache.
+    uint8_t dir = 0, out = 0, hiz = 0xff;
+    const uint8_t want = PIN_nCHG_QC_EN | PIN_CHG_EN;
+    if (s_io44_raw && io44_read(PI4IO_REG_DIR, &dir) == ESP_OK && io44_read(PI4IO_REG_OUT, &out) == ESP_OK &&
+        io44_read(PI4IO_REG_HIGHZ, &hiz) == ESP_OK) {
+        bool ok = (dir & want) == want && !(hiz & want) && (out & want) == PIN_CHG_EN;
+        ESP_LOG_LEVEL(ok ? ESP_LOG_INFO : ESP_LOG_ERROR, TAG,
+                      "charger %s (0x44 dir 0x%02x out 0x%02x high-Z 0x%02x)", ok ? "enabled" : "NOT enabled", dir, out,
+                      hiz);
+    } else {
+        ESP_LOGW(TAG, "charger enable sent; 0x44 read-back failed");
+    }
 
     if (s_ina) {
         s_stats_lock = xSemaphoreCreateMutex();

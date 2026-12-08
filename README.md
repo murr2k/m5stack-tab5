@@ -146,9 +146,11 @@ Things that cost time and are not in the vendor docs:
   component manager evaluating esp_hosted 3.x's manifest.
 - **Charger enable.** On expander 0x44, drive P5 low, wait 50 ms, then drive
   P7 (charger EN) high. P5 switches the fake NTC divider: low is the normal
-  band at full rate; floating reads as "hot" and halves the charge rate.
-  Per a secondhand datasheet summary, the charger does not restart until a
-  full pack drops below about 8.0 V.
+  band at full rate; floating reads as "hot" and halves the charge rate. The
+  expander driver resets every pin to high-Z, so each output also needs
+  `esp_io_expander_set_output_mode(..., PUSH_PULL)`; without it EN stays low
+  and nothing charges. Charging runs at about 1 A to 8.4 V. After a completed
+  charge it restarts only once the pack drops below 8.0 V.
 - **Tailnet MTU is 1280.** Peers IP-fragment UDP payloads over 1252 bytes, so
   `CONFIG_LWIP_IP4_REASSEMBLY=y` is required; without it they are dropped.
 - **Panel reset before touch.** The ST7121 is a TDDI part: touch and display
@@ -210,8 +212,7 @@ Things that cost time and are not in the vendor docs:
 
 ## Known gaps
 
-- Charging is enabled but not yet observed to run: the test pack stayed above
-  8.0 V.
+- Charging to full (termination) is not yet observed; the 1 A phase is.
 - On a client-isolated guest network the tailnet path is relayed (DERP), not
   direct.
 - Not yet tested: whether the device can rejoin with the auth key removed or
