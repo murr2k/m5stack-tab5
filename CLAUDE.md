@@ -119,7 +119,13 @@ one to the slot not running (A = ota_0 at 0x20000, B = ota_1 at 0x720000,
 it is. Bootloader rollback is on: a new image is on trial until it confirms
 itself 30 s after its screen is up (`fw_confirm_later`). One that crashes
 first, or cannot confirm (anything built before the picker, such as v0.1.0),
-runs until the next reset; then the last confirmed image boots. Over USB use
+runs until the next reset; then the last confirmed image boots (verified
+2026-12-07: v0.1.0 installed from the card, one reset, slot A back and slot B
+"rolled back"). Images carry a marker (`fw_desc_t`, IDF's
+`.rodata_custom_desc`, file offset 288) saying they have the picker; files and
+slots without it are tagged "No picker", and their confirm screen says first,
+in amber, how to come back (restart). Images built before 2026-12-08 have no
+marker, so a picker build from that window also shows as "No picker". Over USB use
 `idf.py flash`, not `app-flash`: app-flash writes slot A only, so after a
 picker install the bootloader would go on booting slot B. `flash` rewrites
 otadata too, which selects slot A.
@@ -388,9 +394,10 @@ password and has direct LAN access.
 - Charging: the CC phase was verified 2026-12-07 (about -1 A from 6.1 V).
   Termination and the CHG_STAT level when full (expected Z) are not yet
   observed.
-- Firmware picker: the list view was checked on the device 2026-12-07.
-  Install, the 30 s confirm, restart into the other slot, the v0.1.0
-  one-boot rollback and a card swap are not yet tested.
+- Firmware picker: the list view, an install from the card (v0.1.0) and the
+  one-boot rollback were verified on the device 2026-12-07. The 30 s confirm
+  of a new image, restart into the other slot, a card swap and the "No
+  picker" warning on screen are not yet tested.
 - PI4IO #2 (0x44) read from the schematic 2026-12-05. #1 (0x43) P1 SPK_EN and
   P2 EXT5V_EN come from factory code, not yet checked on the schematic.
 - Camera part: product page says SC2356, LCD Wizard preset says SC202CS.

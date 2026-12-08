@@ -217,7 +217,12 @@ static void rebuild_list(void)
     slot_desc(desc, sizeof(desc), &p.other);
     snprintf(name, sizeof(name), "Slot %c", p.other.label);
     capitalize(tag, sizeof(tag), p.other.present ? p.other.state : "");
-    add_row(ROW_OTHER, LV_SYMBOL_DRIVE, C_MUTED, name, desc, C_MUTED, tag, bad_state(p.other.state) ? C_AMBER : C_MUTED);
+    if (p.other.present && !p.other.picker) {
+        size_t k = strlen(tag);
+        snprintf(tag + k, sizeof(tag) - k, "%sNo picker", k ? ", " : "");
+    }
+    add_row(ROW_OTHER, LV_SYMBOL_DRIVE, C_MUTED, name, desc, C_MUTED, tag,
+            bad_state(p.other.state) || (p.other.present && !p.other.picker) ? C_AMBER : C_MUTED);
 
     section("On the SD card");
     for (int i = 0; i < p.n; i++) {
@@ -231,7 +236,7 @@ static void rebuild_list(void)
         } else {
             snprintf(desc, sizeof(desc), "%s  |  %.2f MB", f->why, mb);
         }
-        const char *t = f->running ? "Running now" : f->ok ? NULL : "Not installable";
+        const char *t = f->running ? "Running now" : !f->ok ? "Not installable" : !f->picker ? "No picker" : NULL;
         r = add_row(i, LV_SYMBOL_FILE, f->ok ? C_BLUE : C_MUTED, f->name, desc, f->ok ? C_MUTED : C_AMBER, t,
                     f->running ? C_GREEN : C_AMBER);
         if (!f->ok) {
@@ -277,13 +282,20 @@ static void on_rescan(lv_event_t *e)
 // --- Confirm view ---
 
 static const char TRIAL_NOTE[] = "It runs on trial and confirms itself 30 s after its screen is up. If it crashes "
-                                 "first, or cannot confirm (v0.1.0 and older), the next restart returns to slot ";
+                                 "first, the next restart returns to slot %c.";
+// For an image without the picker marker (fw_desc_t): v0.1.0, or a build
+// from before the marker. Said first, in amber: there is no way back on
+// screen.
+static const char NO_PICKER_NOTE[] = "No picker: this firmware cannot bring you back here. To come back, restart "
+                                     "the Tab5 (double-click the power button, wait 5 s, click it once). It never "
+                                     "confirms itself, so slot %c, %s, boots again.";
 
 static void open_confirm(int sel)
 {
     p.sel = sel;
-    char title[80], note[512], go[48], what[200];
+    char title[80], note[640], go[48], what[200];
     size_t k;
+    bool back = sel == ROW_OTHER ? p.other.picker : p.files[sel].picker;
     if (sel == ROW_OTHER) {
         snprintf(title, sizeof(title), "Slot %c", p.other.label);
         slot_desc(what, sizeof(what), &p.other);
@@ -303,10 +315,15 @@ static void open_confirm(int sel)
         snprintf(go, sizeof(go), LV_SYMBOL_DOWNLOAD "  Install and restart");
     }
     if (k < sizeof(note)) {
-        snprintf(note + k, sizeof(note) - k, "%s%c.", TRIAL_NOTE, p.run.label);
+        if (back) {
+            snprintf(note + k, sizeof(note) - k, TRIAL_NOTE, p.run.label);
+        } else {
+            snprintf(note + k, sizeof(note) - k, NO_PICKER_NOTE, p.run.label, p.run.version);
+        }
     }
     lv_label_set_text(p.cf_title, title);
     lv_label_set_text(p.cf_note, note);
+    lv_obj_set_style_text_color(p.cf_note, lv_color_hex(back ? C_MUTED : C_AMBER), 0);
     lv_label_set_text(lv_obj_get_child(p.cf_go, 0), go);
     show(VIEW_CONFIRM);
 }

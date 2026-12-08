@@ -12,6 +12,18 @@
 #define FW_MAX_FILES 24
 #define FW_DIR "/firmware" // also scanned: the card's root
 
+// Every image built from 2026-12-08 on carries this right after its
+// esp_app_desc_t (IDF's .rodata_custom_desc, fwupdate.c), so at a fixed
+// offset in the file and in a slot. An image without it (v0.1.0 and earlier
+// builds) may have no picker: once it runs, only a restart (rollback) or USB
+// brings the Tab5 back.
+typedef struct {
+    uint32_t magic; // FW_DESC_MAGIC
+    uint32_t caps;  // FW_CAP_*
+} fw_desc_t;
+#define FW_DESC_MAGIC 0x57463554u // "T5FW"
+#define FW_CAP_PICKER (1u << 0)   // has this picker and confirms itself
+
 typedef struct {
     char path[128];         // full VFS path
     char name[72];          // shown: path below the mount point
@@ -19,12 +31,14 @@ typedef struct {
     char project[32], version[32], idf[32], date[16], time[16];
     bool ok;                // installable
     bool running;           // same ELF SHA-256 as the running image
+    bool picker;            // carries FW_CAP_PICKER
     char why[64];           // why not, when !ok
 } fw_file_t;
 
 typedef struct {
     char label;             // 'A' or 'B'
     bool present;           // holds an app description
+    bool picker;            // carries FW_CAP_PICKER
     char version[32], idf[32], date[16], time[16];
     const char *state;      // "confirmed", "on trial", "rolled back", ... or ""
 } fw_slot_t;

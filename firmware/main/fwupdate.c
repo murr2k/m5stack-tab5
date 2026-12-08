@@ -142,6 +142,20 @@ static const char *state_name(esp_ota_img_states_t st)
 
 #define COPY(dst, src) snprintf((dst), sizeof(dst), "%.*s", (int)sizeof(src), (src))
 
+// This image's own marker. The linker puts .rodata_custom_desc right after
+// esp_app_desc_t, at the start of the first segment. volatile: confirm_task
+// reads it, so it is referenced and survives --gc-sections.
+static const volatile fw_desc_t s_desc __attribute__((section(".rodata_custom_desc"), used)) = {
+    .magic = FW_DESC_MAGIC,
+    .caps = FW_CAP_PICKER,
+};
+#define FW_DESC_OFFSET (sizeof(esp_image_header_t) + sizeof(esp_image_segment_header_t) + sizeof(esp_app_desc_t))
+
+static bool has_picker(const fw_desc_t *d)
+{
+    return d->magic == FW_DESC_MAGIC && (d->caps & FW_CAP_PICKER);
+}
+
 static void read_slot(const esp_partition_t *p, fw_slot_t *s)
 {
     memset(s, 0, sizeof(*s));
@@ -157,6 +171,8 @@ static void read_slot(const esp_partition_t *p, fw_slot_t *s)
         COPY(s->idf, d.idf_ver);
         COPY(s->date, d.date);
         COPY(s->time, d.time);
+        fw_desc_t fd;
+        s->picker = esp_partition_read(p, FW_DESC_OFFSET, &fd, sizeof(fd)) == ESP_OK && has_picker(&fd);
     }
     esp_ota_img_states_t st;
     if (esp_ota_get_state_partition(p, &st) == ESP_OK) {
@@ -172,7 +188,7 @@ static void examine(const char *path, fw_file_t *f, const esp_app_desc_t *run, c
     strlcpy(f->path, path, sizeof(f->path));
     strlcpy(f->name, path + strlen(SDCARD_MOUNT) + 1, sizeof(f->name));
 
-    uint8_t buf[sizeof(esp_image_header_t) + sizeof(esp_image_segment_header_t) + sizeof(esp_app_desc_t)];
+    uint8_t buf[FW_DESC_OFFSET + sizeof(fw_desc_t)];
     struct stat st;
     FILE *fp = fopen(path, "rb");
     size_t n = 0;
@@ -189,8 +205,11 @@ static void examine(const char *path, fw_file_t *f, const esp_app_desc_t *run, c
     }
     esp_image_header_t ih;
     esp_app_desc_t ad;
+    fw_desc_t fd;
     memcpy(&ih, buf, sizeof(ih));
     memcpy(&ad, buf + sizeof(ih) + sizeof(esp_image_segment_header_t), sizeof(ad));
+    memcpy(&fd, buf + FW_DESC_OFFSET, sizeof(fd));
+    f->picker = has_picker(&fd);
     if (ih.magic != ESP_IMAGE_HEADER_MAGIC) {
         strlcpy(f->why, "Not an app image", sizeof(f->why));
         return;
@@ -451,6 +470,13 @@ static void confirm_task(void *arg)
     if (bad) {
         ESP_LOGW(TAG, "slot %c holds a rolled-back image (it crashed or never confirmed itself)",
                  slot_letter(bad));
+    }
+    // The marker other pickers look for must sit where they look.
+    fw_desc_t own = {.magic = s_desc.magic, .caps = s_desc.caps}, in_flash = {0};
+    if (esp_partition_read(run, FW_DESC_OFFSET, &in_flash, sizeof(in_flash)) != ESP_OK ||
+        memcmp(&own, &in_flash, sizeof(own)) != 0) {
+        ESP_LOGE(TAG, "this image's picker marker is not at offset %u: pickers will warn it has none",
+                 (unsigned)FW_DESC_OFFSET);
     }
     if (trial && ms) {
         vTaskDelay(pdMS_TO_TICKS(ms));
