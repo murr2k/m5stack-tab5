@@ -1,5 +1,15 @@
 cmake_minimum_required(VERSION 3.22)
 
+# ESP-IDF v6.1.1 is the floor (decided 2026-12-08): the Tab5's bootloader,
+# partition table and rollback come from it, and nothing here is tested on
+# older releases. Moving to a newer one is a deliberate step (CLAUDE.md).
+include($ENV{IDF_PATH}/tools/cmake/version.cmake)
+set(TAB5_IDF "${IDF_VERSION_MAJOR}.${IDF_VERSION_MINOR}.${IDF_VERSION_PATCH}")
+if(TAB5_IDF VERSION_LESS 6.1.1)
+    message(FATAL_ERROR "ESP-IDF ${TAB5_IDF} is too old: this project needs v6.1.1 or newer (env6.ps1). "
+                        "v0.1.0, the last 5.5.3 build, is a tag in this repository.")
+endif()
+
 # esp_hosted 3.1.0 plus the esp-hosted-mcu#259 fix is generated, not
 # committed: make sure overrides/esp_hosted is current before the component
 # manager (run from project.cmake) resolves its override_path.

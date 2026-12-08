@@ -38,12 +38,15 @@ for those specifics. Commit author is the GitHub-only address.
 
 ## Run / build / test
 
-Toolchain on this machine: ESP-IDF v5.5.3 at `C:\esp\v5.5.3`, tools at
-`C:\Espressif`. Firmware is hand-written ESP-IDF + BSP `espressif/m5stack_tab5`
-+ LVGL 9 in `firmware/` (decided 2026-12-05; LCD Wizard not used).
+Toolchain: ESP-IDF v6.1.1, tools in `C:\esp6`; `env6.ps1` at the repo root
+activates it (clean shell: `pwsh -NoProfile`). v6.1.1 is the floor for all new
+code (user decision 2026-12-08; see the invariant). v0.1.0 is the last IDF
+5.5.3 build, kept as a tag; its tools (`C:\esp\v5.5.3`, `C:\Espressif`) are
+untouched. Firmware is hand-written ESP-IDF + BSP `espressif/m5stack_tab5` +
+LVGL 9 in `firmware/` (decided 2026-12-05; LCD Wizard not used).
 
 ```powershell
-. C:\Espressif\tools\Microsoft.v5.5.3.PowerShell_profile.ps1
+. .\env6.ps1
 cd firmware
 copy main\secrets.h.example main\secrets.h   # first time; fill in, gitignored
 idf.py build                                 # first full build ~10+ min
@@ -171,8 +174,9 @@ Flashing: USB-C (native USB-Serial-JTAG, enumerates as COM3,
 blinks, release. After flashing from that mode, power-cycle once (double-click
 off, wait 5 s, single click on): U28 keeps the boot strap low until then, so an
 RTS reset lands back in ROM. Green LED off with the status screen up is our
-firmware running normally. esptool: `C:\Espressif\tools\python\v5.5.3\venv\Scripts\esptool.exe`
-(4.12.dev1); IDF shell: `C:\Espressif\tools\Microsoft.v5.5.3.PowerShell_profile.ps1`.
+firmware running normally. esptool: `C:\esp6\tools\python\v6.1.1\venv\Scripts\esptool.exe`
+(5.7.0); IDF shell: `env6.ps1`. The serial tools in `tools/` also run on v0.1.0's
+Python (`C:\Espressif\tools\python\v5.5.3\venv`), which has pyserial.
 
 Unit: ESP32-P4 rev v1.3, 16 MB flash (MAC and security/eFuse state in
 project memory).
@@ -262,19 +266,34 @@ password and has direct LAN access.
 
 ## Invariants & "do not regress"
 
+- ESP-IDF v6.1.1 or newer, never older (user decision 2026-12-08; checked
+  at configure time by `firmware/CMakeLists.txt`; the manifest stays at
+  `>=6.1`, since raising it re-solves and bumps dependencies). **Why:** the Tab5's
+  bootloader, partition table and rollback are v6.1.1's, and the picker writes
+  apps only. An older app still runs from the picker for one boot (rollback),
+  but nothing older than 6.1.1 is maintained. "Newer" is a deliberate bump,
+  one release at a time, not a range to float in. Before one: P4 v1.x still
+  listed in IDF's `COMPATIBILITY.md`; the `components/esp_driver_ppa` and
+  esp_hosted overrides re-derived from the new release (a stale copy silently
+  replaces the newer driver); MicroLink and the BSP rebuilt and retested.
+  First image of a new release: install from the card on the v6.1.1
+  bootloader, let it confirm, then soak.
 - `sdkconfig.defaults` must set `CONFIG_ESP32P4_SELECTS_REV_LESS_V3=y`.
-  **Why:** IDF 5.5.3 defaults to P4 rev >= v3.01 and the bootloader refuses
-  this rev v1.3 chip; v3.x and v1.x silicon are not binary compatible.
+  **Why:** IDF 5.5 and 6.1 default to P4 rev >= v3.01 and the bootloader
+  refuses this rev v1.3 chip; v3.x and v1.x silicon are not binary
+  compatible.
 - Power the C6 (`bsp_feature_enable(BSP_FEATURE_WIFI, true)`) before
   `esp_wifi_init()`. **Why:** ESP-Hosted 1.4.0 resets the C6 and runs
   `sdmmc_card_init` once, inside `esp_wifi_init()`; if the C6 is unpowered
   the SDIO task exits and Wi-Fi never comes up. At cold boot the expander
   pin defaults low, so the C6 starts off.
-- ESP-Hosted host stays at 1.4.0 / esp_wifi_remote 0.8.5 while the C6 runs
-  its factory slave (V1.4.1); upgrade both sides together. The three
-  `ESP_HOSTED_HOST_USB_*` int stubs in `main/Kconfig.projbuild` work around
-  idf-component-manager 2.4.7 evaluating esp_hosted 3.1.0's manifest; remove
-  them when moving to esp_hosted 3.x.
+- ESP-Hosted host is 3.1.0 plus the esp-hosted-mcu#259 fix (generated into
+  `overrides/esp_hosted` by `tools/esp_hosted_259/make_override.py`, run from
+  `firmware/CMakeLists.txt`) while the C6 runs its factory slave 1.4.1.
+  **Why:** 3.1.0 as released stalls with a pre-2.12 streaming slave
+  (reproduced 2026-12-06: every RPC times out after the first long read).
+  Drop the override once a release carries the fix. IDF 6.1 has the Wi-Fi
+  remote layer built in (no esp_wifi_remote component).
 - `power_init()` enables charging at boot in the factory order: 0x44 P5 low,
   50 ms, P7 high. **Why:** undriven, R59 holds IP2326 EN low (no charging).
   P5 is not a quick-charge switch: it changes the fake NTC divider (no
@@ -298,10 +317,11 @@ password and has direct LAN access.
   were erased 2026-12-05 (`erase-flash`); if a third-party image is ever put
   back, return to connecting only in download mode (power off, lock the PC,
   plug in, hold power until green blinks), where only the mask ROM runs.
-- SDIO D1 is set with `CONFIG_ESP_HOSTED_SDIO_PRIV_PIN_D1_4BIT_BUS=10`.
-  **Why:** in esp_hosted 1.4.0 `..._SDIO_PIN_D1` is derived and silently
-  ignored in sdkconfig.defaults; D1 then defaults to 15, the C6 reset GPIO,
-  and the SDIO card init times out (abort, reboot loop).
+- SDIO pins come from esp_hosted 3.x's Tab5 preset
+  (`CONFIG_ESP32P4_TAB5_C6_BOARD=y`; D1 = 10). **Why:** D1 = 15, the C6
+  reset GPIO, makes the SDIO card init time out (abort, reboot loop); seen
+  with esp_hosted 1.4.0, where `..._SDIO_PIN_D1` was silently ignored in
+  sdkconfig.defaults. Check D1 in `sdkconfig` after any esp_hosted bump.
 - `partitions.csv`: nvs stays at 0x9000 (24K) and phy_init at 0xf000.
   **Why:** NVS holds the saved Wi-Fi networks and MicroLink's node keys; a
   table that moves it loses both (the Tab5 boots with no network and joins
@@ -337,15 +357,18 @@ password and has direct LAN access.
 - `espefuse summary` (4.12.dev1) crashes on P4 v1.x (`KeyError` on
   `WAFER_VERSION_MAJOR_HI`). Use `esptool get_security_info` instead.
 - `app_main` calls `ecc_mem_power_restore()` first (built only on IDF
-  < 5.5.5). **Why:** images from IDF v5.5.5 on power the ECC accelerator's
+  < 5.5.5, so compiled out since the 6.1.1 floor; it matters if v0.1.0 is
+  flashed over USB after a newer image, and v0.1.0 has it). **Why:** images from IDF v5.5.5 on power the ECC accelerator's
   memory down after each use (`HP_SYSTEM_ECC_PD_CTRL_REG` = 0x4), and the
   register survives the USB-UART reset that follows flashing. v5.5.3 never
   powers it up, so after a newer image every hardware ECDSA verify failed
   (DERP TLS "ECP - The signature is not valid"). Measured 2026-12-06: the
   boot log read 0x4, and TLS passed once the register was restored.
 - Keep the `components/esp_driver_ppa` override across IDF upgrades until its
-  README's removal criteria are met. **Why:** no release up to v5.5.6 has the
-  SRM-hang fix or the transaction race fixes. The UI froze once (LVGL task
+  README's removal criteria are met. It is a copy of v6.1.1's driver: on an
+  IDF bump, re-derive it from the new release. **Why:** no release up to
+  v5.5.6 has the SRM-hang fix or the transaction race fixes, and v6.1.1
+  still stalls (esp-idf#19462). The UI froze once (LVGL task
   blocked, network alive) on v5.5.6 with upstream's conditional bypass
   (e106b16b). That cause is not confirmed; the override bypasses
   macro-block order on every transfer.

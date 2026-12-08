@@ -46,12 +46,14 @@ live status screen.
   an independent Tailscale-compatible client for ESP-IDF, and serves a UDP
   echo on port 9000.
 
-Tested on one unit: ESP32-P4 rev v1.3, ST7121 panel variant, ESP-IDF v5.5.3,
+Tested on one unit: ESP32-P4 rev v1.3, ST7121 panel variant, ESP-IDF v6.1.1,
 C6 running its factory ESP-Hosted slave 1.4.1.
 
 ## Build
 
-Requirements: [ESP-IDF v5.5.3](https://docs.espressif.com/projects/esp-idf/en/v5.5.3/esp32p4/get-started/index.html),
+Requirements: [ESP-IDF v6.1.1](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32p4/get-started/index.html)
+(older releases are refused at configure time, newer ones untested; tag
+v0.1.0 is the last ESP-IDF 5.5.3 build),
 a Tab5 and a USB-C data cable. The target (`esp32p4`) and all settings come
 from `firmware/sdkconfig.defaults`; the component manager fetches the BSP,
 LVGL, ESP-Hosted and MicroLink on the first build.
