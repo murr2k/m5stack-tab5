@@ -30,6 +30,14 @@ set_source_files_properties(${desc_dir}/esp_app_desc.c TARGET_DIRECTORY ${desc_l
     PROPERTIES OBJECT_DEPENDS ${app_desc_stamp})
 add_dependencies(${desc_lib} app_desc_stamp)
 
+# idf.py -DTAB5_SECRETS=OFF build leaves main/secrets.h out, for images that
+# leave the bench (an SD card, a release). Cached: pass ON to put it back.
+option(TAB5_SECRETS "Compile main/secrets.h (LAN probe settings) into the image" ON)
+if(NOT TAB5_SECRETS)
+    idf_component_get_property(main_lib main COMPONENT_LIB)
+    target_compile_definitions(${main_lib} PRIVATE TAB5_NO_SECRETS)
+endif()
+
 # MicroLink truncates hostnames on purpose (strncpy with an explicit NUL or a
 # zeroed struct). GCC flags that as stringop-truncation only with optimisation
 # (-O2), and IDF turns the warning into an error.

@@ -56,9 +56,14 @@ test_maze.c ../main/maze.c -o test_maze && ./test_maze` (5000 mazes, expect
 0 failures).
 
 `main/secrets.h` (optional) holds `LAN_PROBE_SSID` (guest network name, no
-password), the LAN probe targets and the Tailscale auth key (`TS_AUTH_KEY`,
-must be a quoted string). No Wi-Fi credentials are compiled in (removed
-2026-12-05); networks are added on screen. Never read it into a conversation
+password) and the LAN probe targets. Its `TS_AUTH_KEY` is no longer used
+(2026-12-07): every value in it is readable in the image, and images now
+travel on SD cards. The auth key goes over the USB console instead
+(`tools/tailnet_key.py`, `tailnet_key_console_start`), never on the card
+(user decision 2026-12-07). The user types or pastes it themselves: never ask
+for it or handle it. `idf.py -DTAB5_SECRETS=OFF build` leaves secrets.h out
+(cached; pass ON to restore) for images that go on a card. No Wi-Fi credentials are compiled in
+(removed 2026-12-05); networks are added on screen. Never read it into a conversation
 or commit it; check its shape with count-only greps. Globs such as `*.h` or a
 recursive grep in `main/` match it too: exclude it explicitly
 (`--exclude=secrets.h`, or list files with `git ls-files`).
@@ -292,8 +297,10 @@ password and has direct LAN access.
   modem sleep holds inbound packets until DTIM; tailnet echo median RTT was
   107 ms (max 312) with it, 32 ms without.
 - Start the tailnet after the clock is valid (NTP or RTC): MicroLink verifies
-  DERP TLS certificates by date. An empty `TS_AUTH_KEY` keeps it off; MicroLink
-  would otherwise fall back to interactive login.
+  DERP TLS certificates by date. With neither an auth key in NVS nor a
+  MicroLink node key it stays off ("Needs a key"), and a NEEDS_LOGIN from the
+  control plane stops it: MicroLink would otherwise wait on an interactive
+  login.
 - All Wi-Fi control calls (connect, disconnect, set_config, scan) go through
   the `wifi_mgr` task in `wifi_sta.c`. **Why:** a scan is refused while a
   connection attempt runs, and `set_config` right after a disconnect returns
@@ -353,9 +360,10 @@ password and has direct LAN access.
 
 ## Open questions / known gaps
 
-- Tailnet re-registration: MicroLink sends the auth key on every boot. Not yet
-  tested whether the Tab5 rejoins with the key removed (stored node key only)
-  or after the key expires; if it does, revoke the key after joining.
+- Tailnet key provisioning: rejoin with the stored node key only was verified
+  2026-12-07 (no auth key in NVS or the image: registered, Connected, peers
+  listed). Not yet run on the device: `tools/tailnet_key.py` end to end, the
+  erase after the first join, a refused key, and a fresh node ("Needs a key").
 - Charging: the CC phase was verified 2026-12-07 (about -1 A from 6.1 V).
   Termination and the CHG_STAT level when full (expected Z) are not yet
   observed.

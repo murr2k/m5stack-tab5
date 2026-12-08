@@ -40,7 +40,7 @@ static void refresh(lv_timer_t *t)
         const char *s = st.ts_state[0] ? st.ts_state : tailnet_enabled() ? "Waiting for the network" : "Off";
         snprintf(buf, sizeof(buf), "%s", s);
         col = strcmp(s, "Off") == 0 ? C_MUTED
-              : (strcmp(s, "No auth key") == 0 || strcmp(s, "Init failed") == 0 ||
+              : (strcmp(s, TAILNET_STATE_NEEDS_KEY) == 0 || strcmp(s, "Init failed") == 0 ||
                  strcmp(s, "Auth failed") == 0 || strcmp(s, "Error") == 0) ? C_RED
               : C_AMBER;
     }

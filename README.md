@@ -67,7 +67,9 @@ compiled in. `main/secrets.h` (copy of `secrets.h.example`) is optional:
 |---|---|
 | `LAN_PROBE_SSID` | Name (no password) of the guest network the isolation test belongs to. |
 | `LAN_PROBE_TARGETS` | `host:port` pairs on your private LAN that must be unreachable from the device. Probed only while on `LAN_PROBE_SSID`. |
-| `TS_AUTH_KEY` | Tailscale auth key, as a quoted string. Empty or absent: the tailnet stays off. |
+
+The tailnet auth key is not compiled in (see [Tailnet setup](#tailnet-setup));
+a `TS_AUTH_KEY` left in an older `secrets.h` is ignored.
 
 `idf.py menuconfig`, menu **Tab5 app**: time zone (`APP_TZ`, POSIX format),
 two NTP servers, and the default device name (`APP_DEVICE_NAME`; a name saved
@@ -102,12 +104,23 @@ In the Tailscale admin console:
    ```
    If your policy still has the default allow-all rule (`"src": ["*"]`),
    narrow its `src` to `autogroup:member`, or the Tab5 can reach everything.
-2. **Settings > Keys > Generate auth key:** reusable on, ephemeral off,
-   pre-approved on (if offered), tag `tag:tab5`. MicroLink sends the key on
-   every registration, and an ephemeral node is deleted whenever the device is
-   off.
-3. Put the key in `secrets.h` as `#define TS_AUTH_KEY "tskey-auth-..."`, then
-   build and flash.
+2. **Settings > Keys > Generate auth key:** reusable off (it is used once),
+   ephemeral off (an ephemeral node is deleted whenever the device is off),
+   pre-approved on (if offered), tag `tag:tab5`.
+3. With the firmware running and no serial monitor open, send the key over
+   USB from the ESP-IDF shell, pasting it at the prompt (it is not shown):
+   ```powershell
+   python tools/tailnet_key.py COM3
+   Get-Clipboard | python tools/tailnet_key.py COM3   # or straight from the clipboard
+   ```
+   The Tab5 stores the key in NVS and restarts. After its first join it
+   erases the key, and from then on its node key logs it in. With neither,
+   the Tailnet tile reads "Needs a key". After an NVS erase the device needs a
+   new key.
+
+The key is never compiled in or written to the card. An erased NVS entry stays
+readable in flash until its page is reused, which is why the key should be
+single-use: once used, a leftover copy is worthless.
 
 The Tailnet tile shows the state, the tailnet IP and up to three peers. Test
 from another device on the tailnet:
@@ -172,10 +185,12 @@ Things that cost time and are not in the vendor docs:
 
 ## Security notes
 
-- The auth key is compiled into the image; Wi-Fi passwords saved on screen
-  and MicroLink's node keys are stored in NVS unencrypted; flash encryption is
-  off. Treat a built binary, and the device itself, as holding those
-  credentials.
+- No tailnet key is compiled in; the auth key arrives over USB and is erased
+  after the first join. Wi-Fi
+  passwords saved on screen and MicroLink's node keys are stored in NVS
+  unencrypted; flash encryption is off. Treat the device as holding those
+  credentials. An image built with `secrets.h` still names your guest network
+  and the LAN probe targets.
 - The C6 performs the WPA handshake, so it holds the Wi-Fi password and sits
   on the LAN. Tailnet traffic is encrypted on the P4: the C6 only carries
   WireGuard packets and the encrypted control connection.
@@ -215,8 +230,6 @@ Things that cost time and are not in the vendor docs:
 - Charging to full (termination) is not yet observed; the 1 A phase is.
 - On a client-isolated guest network the tailnet path is relayed (DERP), not
   direct.
-- Not yet tested: whether the device can rejoin with the auth key removed or
-  expired.
 - Maze best times are kept only until restart.
 - The picker lists networks by SSID only: hidden networks cannot be added,
   and the built-in fonts show non-ASCII SSID characters as boxes.

@@ -1,8 +1,11 @@
 #include "tailnet.h"
 
+#include <ctype.h>
 #include <stdio.h>
 #include <string.h>
+#include <unistd.h>
 #include "esp_log.h"
+#include "esp_system.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "microlink.h"
@@ -13,6 +16,13 @@ static const char *TAG = "tailnet";
 
 #define NVS_NS "tailnet"
 #define NVS_KEY "enabled"
+#define NVS_AUTH "auth_key"
+// MicroLink's own namespace and its WireGuard (node) private key, written at
+// its first start (microlink.c).
+#define ML_NVS_NS "microlink"
+#define ML_NVS_NODE_KEY "wg_private"
+#define AUTH_MIN 20
+#define AUTH_MAX 127
 
 static microlink_t *s_ml;
 static microlink_udp_socket_t *s_echo;
@@ -21,7 +31,10 @@ static TaskHandle_t s_poll;
 static volatile bool s_want = true; // the switch
 static volatile bool s_loaded;      // s_want read from NVS (or set by the UI)
 static volatile bool s_unavailable;
+static volatile bool s_need_key; // control plane asked for a login: stay off
 static const char *s_name;
+static char s_auth[AUTH_MAX + 1]; // from NVS; MicroLink keeps a pointer to it
+static bool s_auth_in_nvs;
 
 static const char *state_name(microlink_state_t st)
 {
@@ -119,6 +132,167 @@ bool tailnet_available(void)
     return !s_unavailable;
 }
 
+// --- Auth key: sent over the USB console, kept in NVS until the first join ---
+
+static bool key_chars_ok(const char *s, size_t len)
+{
+    if (len < AUTH_MIN || len > AUTH_MAX || strncmp(s, "tskey-", 6) != 0) {
+        return false;
+    }
+    for (size_t i = 0; i < len; i++) {
+        if (!isalnum((unsigned char)s[i]) && s[i] != '-' && s[i] != '_') {
+            return false;
+        }
+    }
+    return true;
+}
+
+static esp_err_t store_auth_key(const char *key)
+{
+    nvs_handle_t h;
+    esp_err_t err = nvs_open(NVS_NS, NVS_READWRITE, &h);
+    if (err == ESP_OK) {
+        err = nvs_set_str(h, NVS_AUTH, key);
+        if (err == ESP_OK) {
+            err = nvs_commit(h);
+        }
+        nvs_close(h);
+    }
+    return err;
+}
+
+// One console line without its line end. Only TAILNET_KEY_CMD lines count;
+// anything else (typing in a serial monitor) is ignored. The key is never
+// logged, and the console does not echo input.
+static void handle_line(char *line, size_t len)
+{
+    static const char cmd[] = TAILNET_KEY_CMD " ";
+    const size_t cmd_len = sizeof(cmd) - 1;
+    if (len < cmd_len || memcmp(line, cmd, cmd_len) != 0) {
+        return;
+    }
+    char *s = line + cmd_len, *e = line + len;
+    while (s < e && isspace((unsigned char)*s)) {
+        s++;
+    }
+    while (e > s && isspace((unsigned char)e[-1])) {
+        e--;
+    }
+    size_t key_len = (size_t)(e - s);
+    if (!key_chars_ok(s, key_len)) {
+        ESP_LOGE(TAG, "auth key rejected (not tskey-..., %d to %d characters); nothing stored", AUTH_MIN, AUTH_MAX);
+        return;
+    }
+    *e = '\0';
+    esp_err_t err = store_auth_key(s);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "auth key not stored: %s", esp_err_to_name(err));
+        return;
+    }
+    // tailnet_start() read NVS once at boot.
+    ESP_LOGI(TAG, "auth key (%u characters) stored; restarting to join", (unsigned)key_len);
+    memset(line, 0, len);
+    vTaskDelay(pdMS_TO_TICKS(500)); // let the reply reach the host
+    esp_restart();
+}
+
+// Polls stdin. Without the USB-Serial-JTAG driver (the IDF default) a read
+// takes what the 64-byte RX FIFO holds and never blocks; while the FIFO is
+// full the host's packets are NAKed and resent, so nothing is lost between
+// polls.
+static void key_console_task(void *arg)
+{
+    (void)arg;
+    char line[TAILNET_KEY_LINE_MAX];
+    char buf[64];
+    size_t len = 0;
+    bool overflow = false;
+    for (;;) {
+        ssize_t n = read(STDIN_FILENO, buf, sizeof(buf));
+        if (n <= 0) {
+            vTaskDelay(pdMS_TO_TICKS(100));
+            continue;
+        }
+        for (ssize_t i = 0; i < n; i++) {
+            char c = buf[i];
+            if (c == '\r' || c == '\n') {
+                if (!overflow) {
+                    handle_line(line, len);
+                }
+                memset(line, 0, sizeof(line));
+                len = 0;
+                overflow = false;
+            } else if (len < sizeof(line) - 1) {
+                line[len++] = c;
+            } else {
+                overflow = true; // dropped whole, up to the next line end
+            }
+        }
+        memset(buf, 0, sizeof(buf));
+    }
+}
+
+void tailnet_key_console_start(void)
+{
+    if (xTaskCreate(key_console_task, "tailnet_key", 3072, NULL, 2, NULL) != pdPASS) {
+        ESP_LOGE(TAG, "key console not started");
+    }
+}
+
+static void load_auth_key(void)
+{
+    nvs_handle_t h;
+    size_t len = sizeof(s_auth);
+    s_auth[0] = '\0';
+    if (nvs_open(NVS_NS, NVS_READONLY, &h) == ESP_OK) {
+        if (nvs_get_str(h, NVS_AUTH, s_auth, &len) != ESP_OK) {
+            s_auth[0] = '\0';
+        }
+        nvs_close(h);
+    }
+    s_auth_in_nvs = s_auth[0] != '\0';
+}
+
+// MicroLink saves its keys at its first start, so a node key means the Tab5
+// has at least tried to join. If the control plane does not know the node,
+// MicroLink reports NEEDS_LOGIN and the poll task stops it.
+static bool has_node_key(void)
+{
+    nvs_handle_t h;
+    size_t len = 0;
+    bool ok = false;
+    if (nvs_open(ML_NVS_NS, NVS_READONLY, &h) == ESP_OK) {
+        ok = nvs_get_blob(h, ML_NVS_NODE_KEY, NULL, &len) == ESP_OK && len == 32;
+        nvs_close(h);
+    }
+    return ok;
+}
+
+// After a join with the auth key (the node key alone logs in from now on), or
+// when the control plane refuses it (MicroLink retries, then without it).
+static void erase_auth_key(const char *why)
+{
+    nvs_handle_t h;
+    esp_err_t err = nvs_open(NVS_NS, NVS_READWRITE, &h);
+    if (err == ESP_OK) {
+        err = nvs_erase_key(h, NVS_AUTH);
+        if (err == ESP_OK) {
+            err = nvs_commit(h);
+        }
+        nvs_close(h);
+    }
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "auth key not erased: %s", esp_err_to_name(err));
+        return;
+    }
+    s_auth_in_nvs = false;
+    // MicroLink reads this buffer at each registration: empty it first, so a
+    // later one goes without a key rather than with part of one.
+    s_auth[0] = '\0';
+    memset(s_auth, 0, sizeof(s_auth));
+    ESP_LOGW(TAG, "auth key erased: %s", why);
+}
+
 // Status while MicroLink is not running: no address, no peers.
 static void publish_idle(const char *state)
 {
@@ -137,7 +311,7 @@ static void publish_idle(const char *state)
 // here and never in the LVGL task.
 static bool apply_switch(bool running)
 {
-    bool want = s_want;
+    bool want = s_want && !s_need_key;
     if (want == running) {
         return running;
     }
@@ -179,7 +353,9 @@ static void poll_task(void *arg)
         bool was = running;
         running = apply_switch(running);
         if (!running) {
-            if (!s_want) {
+            if (s_need_key) {
+                publish_idle(TAILNET_STATE_NEEDS_KEY);
+            } else if (!s_want) {
                 publish_idle("Off");
             }
             last = ML_STATE_IDLE;
@@ -193,6 +369,20 @@ static void poll_task(void *arg)
         }
         microlink_state_t ms = microlink_get_state(s_ml);
         bool connected = ms == ML_STATE_CONNECTED;
+
+        if (ms == ML_STATE_NEEDS_LOGIN) {
+            // Without a usable auth key the control plane offers an
+            // interactive login instead. Not here: stop and wait for a key.
+            ESP_LOGW(TAG, "the control plane does not know this node: send an auth key (tools/tailnet_key.py)");
+            s_need_key = true;
+            s_unavailable = true;
+            continue; // apply_switch() stops MicroLink
+        }
+        if (s_auth_in_nvs && connected) {
+            erase_auth_key("joined with it; the node key logs in from now on");
+        } else if (s_auth_in_nvs && ms == ML_STATE_AUTH_FAILED) {
+            erase_auth_key("refused (used, expired or revoked); retrying with the node key");
+        }
 
         if (connected && !s_echo) {
             s_echo = microlink_udp_create(s_ml, TAILNET_ECHO_PORT);
@@ -245,17 +435,19 @@ static void poll_task(void *arg)
     }
 }
 
-esp_err_t tailnet_start(const char *auth_key, const char *device_name)
+esp_err_t tailnet_start(const char *device_name)
 {
     load_setting();
-    if (!auth_key || !auth_key[0]) {
-        ESP_LOGW(TAG, "no auth key configured (TS_AUTH_KEY in secrets.h); tailnet off");
+    load_auth_key();
+    if (!s_auth_in_nvs && !has_node_key()) {
+        ESP_LOGW(TAG, "never joined and no auth key: send one (tools/tailnet_key.py); tailnet off");
         s_unavailable = true;
-        set_state_text("No auth key");
+        set_state_text(TAILNET_STATE_NEEDS_KEY);
         return ESP_ERR_INVALID_STATE;
     }
+    ESP_LOGI(TAG, "logging in with %s", s_auth_in_nvs ? "the stored auth key" : "the stored node key only");
     microlink_config_t cfg = {
-        .auth_key = auth_key,
+        .auth_key = s_auth, // "" = node key only
         .device_name = device_name,
     };
     s_ml = microlink_init(&cfg);

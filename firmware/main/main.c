@@ -39,8 +39,11 @@
 #include "wifi_store.h"
 
 // Optional build-time settings (main/secrets.h.example). Wi-Fi networks are
-// not among them: they are added on the screen and saved in NVS.
-#if __has_include("secrets.h")
+// not among them: they are added on the screen and saved in NVS. Nor is the
+// tailnet auth key: an older secrets.h may still define TS_AUTH_KEY, which is
+// never used, so it stays out of the image (tailnet_key_console_start).
+// TAB5_NO_SECRETS: firmware/CMakeLists.txt, -DTAB5_SECRETS=OFF.
+#if !defined(TAB5_NO_SECRETS) && __has_include("secrets.h")
 #include "secrets.h"
 #endif
 #ifndef LAN_PROBE_SSID
@@ -48,9 +51,6 @@
 #endif
 #ifndef LAN_PROBE_TARGETS
 #define LAN_PROBE_TARGETS ""
-#endif
-#ifndef TS_AUTH_KEY
-#define TS_AUTH_KEY "" // secrets.h without a tailnet key: the tailnet stays off
 #endif
 
 static const char *TAG = "app";
@@ -252,6 +252,7 @@ void app_main(void)
     ESP_ERROR_CHECK(err);
     devname_load(); // before the screen (title) and Wi-Fi (DHCP hostname)
     wifi_store_load();
+    tailnet_key_console_start(); // a key can arrive with or without a network
 
     // Screen up before Wi-Fi so the connect phase is visible. Not fatal.
     // A new image from the SD picker confirms itself only with the screen up,
@@ -289,7 +290,7 @@ void app_main(void)
     }
 
     // After NTP (or the RTC): MicroLink verifies TLS certificates by date.
-    tailnet_start(TS_AUTH_KEY, devname_active());
+    tailnet_start(devname_active());
 
     // Poll the AP every 5 s for the screen (RSSI), log everything every 60 s.
     for (int i = 1;; i++) {

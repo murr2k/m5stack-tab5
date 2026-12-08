@@ -528,7 +528,7 @@ static void refresh_tailnet(const app_status_t *st)
     set_text(w.ts_big, state);
     uint32_t col = st->ts_connected ? C_GREEN
                    : (strcmp(state, "Auth failed") == 0 || strcmp(state, "Error") == 0) ? C_RED
-                   : (strcmp(state, "Off") == 0 || strcmp(state, "No auth key") == 0) ? C_MUTED
+                   : (strcmp(state, "Off") == 0 || strcmp(state, TAILNET_STATE_NEEDS_KEY) == 0) ? C_MUTED
                    : C_AMBER;
     set_color(w.ts_big, col, LV_PART_MAIN);
     set_text(w.ts_ip, st->ts_ip);
