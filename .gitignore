@@ -30,3 +30,6 @@ tools/c6_isp/managed_components/
 tools/c6_isp/dependencies.lock
 tools/c6_isp/sdkconfig
 tools/c6_isp/sdkconfig.old
+
+# Python bytecode
+__pycache__/

@@ -25,7 +25,9 @@
 
 static const char *TAG = "fwupdate";
 
-#define CHUNK 16384      // internal, DMA-capable: SD reads land here, flash writes read it
+// Internal, DMA-capable: SD reads land here, flash writes read it. Largest
+// first; internal RAM is often too fragmented for 16 KB in one piece.
+static const size_t CHUNKS[] = {16384, 8192, 4096};
 #define JOB_STACK 8192   // internal: the jobs write flash, which a PSRAM stack must not
 
 static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
@@ -307,7 +309,12 @@ static void install_job(void *arg)
     (void)arg;
     const esp_partition_t *part = esp_ota_get_next_update_partition(NULL);
     char slot = slot_letter(part);
-    uint8_t *buf = heap_caps_malloc(CHUNK, MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
+    uint8_t *buf = NULL;
+    size_t chunk = 0;
+    for (size_t i = 0; i < sizeof(CHUNKS) / sizeof(CHUNKS[0]) && !buf; i++) {
+        buf = heap_caps_malloc(CHUNKS[i], MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
+        chunk = CHUNKS[i];
+    }
     esp_ota_handle_t h = 0;
     bool begun = false;
     FILE *f = NULL;
@@ -340,7 +347,7 @@ static void install_job(void *arg)
     int64_t t0 = esp_timer_get_time();
     uint32_t done = 0;
     size_t n;
-    while ((n = fread(buf, 1, CHUNK, f)) > 0) {
+    while ((n = fread(buf, 1, chunk, f)) > 0) {
         err = esp_ota_write(h, buf, n);
         if (err != ESP_OK) {
             snprintf(msg, sizeof(msg), "Write failed at %lu bytes (%s)", (unsigned long)done, esp_err_to_name(err));

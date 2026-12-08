@@ -2,24 +2,21 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stddef.h>
 #include "esp_err.h"
 
 #define TAILNET_ECHO_PORT 9000
-
-// The auth key is never compiled in or kept on the card. tools/tailnet_key.py
-// sends it over the USB console as one line, TAILNET_KEY_CMD " tskey-...".
-#define TAILNET_KEY_CMD "tailnet-key"
-#define TAILNET_KEY_LINE_MAX 192
 
 // Status text (and tailnet_available() false) when the Tab5 has neither an
 // auth key nor a node that the control plane knows.
 #define TAILNET_STATE_NEEDS_KEY "Needs a key"
 
-// Starts a low-priority task that reads console lines. A valid
-// TAILNET_KEY_CMD line stores the key in NVS (namespace "tailnet"), logs
-// "auth key (N characters) stored" (never the key) and restarts; an invalid
-// one logs "auth key rejected". Call once at boot, after nvs_flash_init().
-void tailnet_key_console_start(void);
+// The auth key is never compiled in or kept on the card: tools/tailnet_key.py
+// sends it over the USB console (console.c, "tailnet-key tskey-..."), which
+// hands the argument here. A valid key is stored in NVS (namespace
+// "tailnet"), "auth key (N characters) stored" is logged (never the key) and
+// the Tab5 restarts; an invalid one logs "auth key rejected". arg is zeroed.
+void tailnet_receive_key(char *arg, size_t len);
 
 // Joins the tailnet as device_name and starts a 1 s status poll. Uses the
 // auth key in NVS if there is one, else MicroLink's stored node key (a Tab5

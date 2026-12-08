@@ -3,7 +3,6 @@
 #include <ctype.h>
 #include <stdio.h>
 #include <string.h>
-#include <unistd.h>
 #include "esp_log.h"
 #include "esp_system.h"
 #include "freertos/FreeRTOS.h"
@@ -161,17 +160,9 @@ static esp_err_t store_auth_key(const char *key)
     return err;
 }
 
-// One console line without its line end. Only TAILNET_KEY_CMD lines count;
-// anything else (typing in a serial monitor) is ignored. The key is never
-// logged, and the console does not echo input.
-static void handle_line(char *line, size_t len)
+void tailnet_receive_key(char *arg, size_t len)
 {
-    static const char cmd[] = TAILNET_KEY_CMD " ";
-    const size_t cmd_len = sizeof(cmd) - 1;
-    if (len < cmd_len || memcmp(line, cmd, cmd_len) != 0) {
-        return;
-    }
-    char *s = line + cmd_len, *e = line + len;
+    char *s = arg, *e = arg + len;
     while (s < e && isspace((unsigned char)*s)) {
         s++;
     }
@@ -191,52 +182,9 @@ static void handle_line(char *line, size_t len)
     }
     // tailnet_start() read NVS once at boot.
     ESP_LOGI(TAG, "auth key (%u characters) stored; restarting to join", (unsigned)key_len);
-    memset(line, 0, len);
+    memset(arg, 0, len);
     vTaskDelay(pdMS_TO_TICKS(500)); // let the reply reach the host
     esp_restart();
-}
-
-// Polls stdin. Without the USB-Serial-JTAG driver (the IDF default) a read
-// takes what the 64-byte RX FIFO holds and never blocks; while the FIFO is
-// full the host's packets are NAKed and resent, so nothing is lost between
-// polls.
-static void key_console_task(void *arg)
-{
-    (void)arg;
-    char line[TAILNET_KEY_LINE_MAX];
-    char buf[64];
-    size_t len = 0;
-    bool overflow = false;
-    for (;;) {
-        ssize_t n = read(STDIN_FILENO, buf, sizeof(buf));
-        if (n <= 0) {
-            vTaskDelay(pdMS_TO_TICKS(100));
-            continue;
-        }
-        for (ssize_t i = 0; i < n; i++) {
-            char c = buf[i];
-            if (c == '\r' || c == '\n') {
-                if (!overflow) {
-                    handle_line(line, len);
-                }
-                memset(line, 0, sizeof(line));
-                len = 0;
-                overflow = false;
-            } else if (len < sizeof(line) - 1) {
-                line[len++] = c;
-            } else {
-                overflow = true; // dropped whole, up to the next line end
-            }
-        }
-        memset(buf, 0, sizeof(buf));
-    }
-}
-
-void tailnet_key_console_start(void)
-{
-    if (xTaskCreate(key_console_task, "tailnet_key", 3072, NULL, 2, NULL) != pdPASS) {
-        ESP_LOGE(TAG, "key console not started");
-    }
 }
 
 static void load_auth_key(void)

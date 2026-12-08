@@ -24,6 +24,7 @@
 #include "nvs_flash.h"
 #include "soc/hp_system_reg.h"
 
+#include "console.h"
 #include "devname.h"
 #include "fwupdate.h"
 #include "imu.h"
@@ -41,7 +42,7 @@
 // Optional build-time settings (main/secrets.h.example). Wi-Fi networks are
 // not among them: they are added on the screen and saved in NVS. Nor is the
 // tailnet auth key: an older secrets.h may still define TS_AUTH_KEY, which is
-// never used, so it stays out of the image (tailnet_key_console_start).
+// never used, so it stays out of the image (console.c, tailnet-key).
 // TAB5_NO_SECRETS: firmware/CMakeLists.txt, -DTAB5_SECRETS=OFF.
 #if !defined(TAB5_NO_SECRETS) && __has_include("secrets.h")
 #include "secrets.h"
@@ -252,7 +253,7 @@ void app_main(void)
     ESP_ERROR_CHECK(err);
     devname_load(); // before the screen (title) and Wi-Fi (DHCP hostname)
     wifi_store_load();
-    tailnet_key_console_start(); // a key can arrive with or without a network
+    console_start(); // tailnet key and SD card transfers over USB
 
     // Screen up before Wi-Fi so the connect phase is visible. Not fatal.
     // A new image from the SD picker confirms itself only with the screen up,

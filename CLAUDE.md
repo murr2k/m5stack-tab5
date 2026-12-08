@@ -124,6 +124,21 @@ runs until the next reset; then the last confirmed image boots. Over USB use
 picker install the bootloader would go on booting slot B. `flash` rewrites
 otadata too, which selects slot A.
 
+USB console (`console.c`): the firmware reads command lines on the
+USB-Serial-JTAG console (COM3) while it runs. `tools/sdcard.py COM3
+put|ls|rm` moves files to and from the card without a card reader (`.bin` goes
+to `firmware/` by default), and `tools/tailnet_key.py` sends the auth key.
+Both open the port with DTR/RTS low (no reset), so close `idf.py monitor`
+first. Replies are `@sd ...` lines among the log lines. sd-put sends 4 KB
+chunks, each acknowledged, checks the whole file's CRC-32 on the device, and
+renames `<name>.part` only when it matches. Measured 2026-12-07: about
+580 KB/s (a 2.4 MB image in 4 s); bad checksum, bad path and a stalled host
+(5 s) all leave no file and the console answering. The write buffer is 64 KB
+of PSRAM: the P4's SDMMC DMAs from PSRAM, and a 16 KB internal block was
+once unavailable (internal RAM at runtime: about 96 KB free, largest block
+31 KB, steady over repeated transfers). The picker's install buffer falls
+back from 16 to 8 to 4 KB internal for the same reason.
+
 Tailnet (MicroLink 2.3.0, `tailnet.c`): joins under the device name
 (Tailscale lowercases it; the node was named `tab5` before 2026-12-05), tag `tag:tab5`
 (address and home DERP region in project memory). Key: reusable, not ephemeral,
@@ -328,6 +343,12 @@ password and has direct LAN access.
   blocked, network alive) on v5.5.6 with upstream's conditional bypass
   (e106b16b). That cause is not confirmed; the override bypasses
   macro-block order on every transfer.
+- The USB-Serial-JTAG driver is installed only for the length of an sd-put
+  (`console.c`); otherwise the console runs without it and commands are read by
+  polling the 64-byte FIFO. **Why:** the driver's RX interrupt drops bytes that
+  do not fit its ring buffer, and its rings take internal RAM, which the
+  display strip buffers need. Do not read stdin for binary data: the VFS turns
+  CR into LF.
 - Touch on the ST712x panels comes from `touch.c`, not the BSP's LVGL input
   device. A task sleeps on TP_INT (falling edge), reads the controller over
   I2C, and keeps reading every 10 ms while a finger is down. LVGL's read

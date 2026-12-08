@@ -19,7 +19,18 @@ live status screen.
   fail. Meant for running the device on a guest network; on other networks the
   tile shows N/A.
 - **Battery:** enables the IP2326 charger (left disabled by the BSP) and
-  reports pack voltage and current from the INA226.
+  reports pack voltage and current from the INA226; with a microSD card in, it
+  logs them to `power/<date>.csv`.
+- **Firmware picker:** tap the System tile. It lists both OTA slots and the
+  `.bin` images in the card's `firmware/` folder (and its root), installs one
+  into the other slot and restarts into it. A new image that does not run for
+  30 s with the screen up is rolled back at the next restart. Put images on
+  the card over the USB cable, no card reader needed:
+  ```powershell
+  python tools/sdcard.py COM3 put build/tab5_tailnet.bin   # to firmware/
+  python tools/sdcard.py COM3 ls firmware
+  python tools/sdcard.py COM3 rm firmware/old.bin
+  ```
 - **Status screen:** 1280x720 LVGL 9 dashboard with clock, Wi-Fi, battery,
   isolation test, system and tailnet tiles. Swipe left for the maze.
 - **Display pipeline:** LVGL draws 24-row strips; the PPA (2D DMA) rotates
@@ -208,7 +219,8 @@ Things that cost time and are not in the vendor docs:
 | `firmware/main/lan_probe.c` | LAN isolation self-test |
 | `firmware/main/rtc_rx8130.c` | RX8130CE RTC driver |
 | `firmware/main/power.c` | Charger enable, INA226 sampling |
-| `firmware/main/tailnet.c` | MicroLink start, status polling, UDP echo |
+| `firmware/main/tailnet.c` | MicroLink start, status polling, UDP echo, auth key in NVS |
+| `firmware/main/console.c` | USB console commands: tailnet key, SD card file transfer |
 | `firmware/main/ui.c` | Display and touch bring-up, LVGL status screen |
 | `firmware/main/disp_pipe.c` | LVGL display: PPA rotation into three frame buffers, flips, stale-area repair |
 | `firmware/main/touch.c` | ST712x touch: own task, woken by the touch interrupt |
